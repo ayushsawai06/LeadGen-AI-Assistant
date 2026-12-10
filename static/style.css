@@ -279,7 +279,7 @@ button { cursor: pointer; }
   max-width: 460px;
   margin: 0 auto;
   color: #788398;
-  font-size: 11px;
+  font-size: 14px;
   line-height: 1.65;
 }
 
@@ -323,9 +323,9 @@ button { cursor: pointer; }
 }
 
 .example-card strong, .example-card small { display: block; }
-.example-card strong { font-size: 9px; font-weight: 600; }
-.example-card small { margin-top: 3px; color: #8490a2; font-size: 8px; }
-.example-arrow { margin-left: auto; color: #a4adbb; font-size: 12px; }
+.example-card strong { font-size: 12px; font-weight: 600; }
+.example-card small { margin-top: 3px; color: #8490a2; font-size: 10px; }
+.example-arrow { margin-left: auto; color: #a4adbb; font-size: 14px; }
 
 .messages {
   display: flex;
@@ -353,20 +353,20 @@ button { cursor: pointer; }
 .message-label {
   margin: 0 0 5px;
   color: #8b95a7;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 600;
 }
 
 .user .message-content { text-align: right; }
 .user .message-label { text-align: right; }
 .message-bubble {
-  padding: 10px 12px;
+  padding: 12px 15px;
   border: 1px solid var(--line);
   border-radius: 3px 11px 11px;
   background: var(--paper);
   color: #46536a;
-  font-size: 10px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
@@ -396,7 +396,7 @@ button { cursor: pointer; }
   gap: 8px;
   margin-bottom: 9px;
   color: #27344a;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 700;
 }
 
@@ -405,7 +405,7 @@ button { cursor: pointer; }
   border-radius: 16px;
   background: #edf7f4;
   color: #27866e;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 600;
 }
 
@@ -418,7 +418,7 @@ button { cursor: pointer; }
   border-radius: 8px;
   background: #f9fafc;
   color: #344159;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -429,7 +429,7 @@ button { cursor: pointer; }
   gap: 9px;
   margin-top: 10px;
   color: #758197;
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .plan-controls input {
@@ -438,7 +438,7 @@ button { cursor: pointer; }
   border: 1px solid #dfe4eb;
   border-radius: 6px;
   color: #344159;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .fallback-note {
@@ -448,7 +448,7 @@ button { cursor: pointer; }
   border-radius: 7px;
   background: #fff9e9;
   color: #85642b;
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.5;
 }
 
@@ -465,12 +465,12 @@ button { cursor: pointer; }
   min-width: 0;
   align-items: flex-start;
   gap: 7px;
-  padding: 8px;
+  padding: 10px;
   border: 1px solid #edf0f4;
   border-radius: 8px;
   color: #4a5870;
-  font-size: 9px;
-  line-height: 1.45;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .website-choice:has(input:checked) { border-color: #c5e8df; background: #f5fbf9; }
@@ -488,14 +488,14 @@ button { cursor: pointer; }
 
 .primary-button, .quiet-button {
   display: inline-flex;
-  min-height: 31px;
+  min-height: 36px;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid transparent;
   border-radius: 7px;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 650;
 }
 
@@ -504,7 +504,7 @@ button { cursor: pointer; }
 .primary-button:disabled { cursor: wait; opacity: .6; }
 .quiet-button { border-color: #e5e9ef; background: #fff; color: #5b687e; }
 .quiet-button:hover { border-color: #b7dcd2; color: #167f68; }
-.action-note { color: #929cad; font-size: 8px; }
+.action-note { color: #929cad; font-size: 10px; }
 
 .email-list { margin-top: 3px; }
 .email-row {
@@ -513,7 +513,7 @@ button { cursor: pointer; }
   gap: 8px;
   padding: 7px 1px;
   border-bottom: 1px solid #eff1f4;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .email-site { color: #7a879b; overflow-wrap: anywhere; }
@@ -529,7 +529,7 @@ button { cursor: pointer; }
   align-self: center;
   margin: auto 0 10px;
   color: #78849a;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .spinner {
@@ -569,14 +569,14 @@ button { cursor: pointer; }
   border: 0;
   outline: 0;
   color: #27354b;
-  font-size: 10px;
+  font-size: 14px;
   line-height: 1.5;
 }
 
 .composer textarea::placeholder { color: #9ba5b4; }
 .send-button {
   display: flex;
-  min-height: 31px;
+  min-height: 36px;
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
@@ -585,7 +585,7 @@ button { cursor: pointer; }
   border-radius: 7px;
   background: var(--navy-soft);
   color: #fff;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
 }
 
@@ -599,7 +599,7 @@ button { cursor: pointer; }
   display: flex;
   justify-content: space-between;
   color: #a0a9b8;
-  font-size: 7px;
+  font-size: 9px;
 }
 
 .key-hint {
@@ -617,7 +617,7 @@ button { cursor: pointer; }
   gap: 6px;
   padding-top: 11px;
   color: #929cad;
-  font-size: 8px;
+  font-size: 10px;
   text-align: center;
 }
 
@@ -656,6 +656,6 @@ button { cursor: pointer; }
   .prompt-examples { flex-direction: column; align-items: center; }
   .example-card { width: min(100%, 290px); }
   .website-list { grid-template-columns: 1fr; }
-  .composer-footer { font-size: 6px; }
+  .composer-footer { font-size: 8px; }
   .email-row { grid-template-columns: 1fr; gap: 3px; }
 }

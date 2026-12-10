@@ -60,7 +60,9 @@ local MLflow tracking in `mlflow.db`. Structured JSON events are appended to
 To browse experiments, start the MLflow UI in another terminal:
 
 ```powershell
-mlflow ui --backend-store-uri .\mlflow.db --host 127.0.0.1 --port 5001
+$databasePath = (Join-Path $PWD "mlflow.db").Replace('\', '/')
+$backendStoreUri = "sqlite:///$databasePath"
+& ".\.venv\Scripts\python.exe" -m mlflow ui --backend-store-uri $backendStoreUri --host 127.0.0.1 --port 5001
 ```
 
 Open <http://127.0.0.1:5001>.

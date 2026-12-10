@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <title>LeadGen AI Assistant</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+  </head>
+  <body>
+    <main class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="/" aria-label="LeadGen AI home">
+          <span class="brand-mark">L</span>
+          <span>LeadGen <strong>AI</strong></span>
+        </a>
+        <div class="sidebar-section">
+          <p class="eyebrow">YOUR WORKSPACE</p>
+          <div class="nav-item active"><span class="nav-icon">✳</span> Lead assistant</div>
+          <div class="sidebar-note">
+            <span class="status-dot"></span>
+            <span>Local Ollama model<br><strong>qwen2.5:3b</strong></span>
+          </div>
+        </div>
+        <div class="sidebar-footer">
+          <span class="shield-icon">✓</span>
+          <span>Runs locally on your machine</span>
+        </div>
+      </aside>
+
+      <section class="workspace">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">PROSPECTING WORKSPACE</p>
+            <h1>Lead assistant</h1>
+          </div>
+          <div class="topbar-badge"><span class="status-dot"></span> Ready to help</div>
+        </header>
+
+        <section class="chat-panel" aria-label="Lead generation assistant">
+          <div class="welcome" id="welcome">
+            <div class="assistant-avatar">L</div>
+            <p class="eyebrow">YOUR AI PROSPECTING PARTNER</p>
+            <h2>Who are you looking to reach?</h2>
+            <p>Describe a type of company and location. I’ll search Google Maps and find their websites.</p>
+            <div class="suggestions" aria-label="Example searches">
+              <button type="button" class="suggestion">AI companies in Nagpur</button>
+              <button type="button" class="suggestion">Dental clinics in Pune</button>
+              <button type="button" class="suggestion">Solar installers in Jaipur</button>
+            </div>
+          </div>
+
+          <div class="messages" id="messages" aria-live="polite"></div>
+          <div class="activity" id="activity" hidden>
+            <span class="spinner"></span>
+            <span id="activity-text">Searching Google Maps…</span>
+          </div>
+
+          <form class="composer" id="chat-form">
+            <label class="sr-only" for="message-input">Describe the companies you want to find</label>
+            <textarea id="message-input" name="message" rows="1" maxlength="500"
+              placeholder="Try “AI companies in Nagpur”" required></textarea>
+            <button class="send-button" type="submit" aria-label="Send request">
+              <span>Send</span><span aria-hidden="true">↑</span>
+            </button>
+            <p class="composer-hint">Enter to send · Shift + Enter for a new line</p>
+          </form>
+        </section>
+
+        <footer class="privacy-note">
+          Email extraction checks publicly accessible pages only. Review applicable laws,
+          website terms, and opt-out requirements before contacting anyone. No emails are sent.
+        </footer>
+      </section>
+    </main>
+  </body>
+</html>

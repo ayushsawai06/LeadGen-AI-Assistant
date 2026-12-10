@@ -5,8 +5,30 @@ const welcome = document.querySelector("#welcome");
 const activity = document.querySelector("#activity");
 const activityText = document.querySelector("#activity-text");
 const sendButton = form.querySelector("button[type='submit']");
+const healthStatus = document.querySelector("#health-status");
+const stepPlan = document.querySelector("#step-plan");
+const stepWebsites = document.querySelector("#step-websites");
+const stepEmails = document.querySelector("#step-emails");
 
-let latestWebsites = [];
+let busy = false;
+
+function setBusy(value) {
+  busy = value;
+  sendButton.disabled = value;
+}
+
+function setActivity(message, visible) {
+  activityText.textContent = message;
+  activity.hidden = !visible;
+}
+
+function setWorkflow(activeStep, completedSteps = []) {
+  const steps = [stepPlan, stepWebsites, stepEmails];
+  steps.forEach((step, index) => {
+    step.classList.toggle("current", index + 1 === activeStep);
+    step.classList.toggle("done", completedSteps.includes(index + 1));
+  });
+}
 
 function addMessage(role, text) {
   const row = document.createElement("article");
@@ -43,92 +65,289 @@ function makeButton(label, className, onClick) {
   return button;
 }
 
-function renderWebsites(container, websites) {
+async function postJson(path, payload) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error("The server returned an unreadable response.");
+  }
+  if (!response.ok) {
+    const error = new Error(data.error || "The task could not be completed.");
+    error.retryable = Boolean(data.retryable);
+    throw error;
+  }
+  return data;
+}
+
+function addActionRow(container) {
+  const row = document.createElement("div");
+  row.className = "review-actions";
+  container.append(row);
+  return row;
+}
+
+function showPlan(container, plan) {
   const card = document.createElement("section");
-  card.className = "result-card";
-  const heading = document.createElement("p");
-  heading.className = "result-heading";
-  heading.textContent = "Company websites";
+  card.className = "review-card plan-card";
+  const heading = document.createElement("div");
+  heading.className = "review-heading";
+  heading.textContent = "Review search plan";
+  const badge = document.createElement("span");
+  badge.className = "result-count";
+  badge.textContent = "Your approval required";
+  heading.append(badge);
+
+  const query = document.createElement("div");
+  query.className = "plan-query";
+  query.textContent = plan.maps_query;
+
+  const controls = document.createElement("label");
+  controls.className = "plan-controls";
+  controls.textContent = "Maximum websites";
+  const limitInput = document.createElement("input");
+  limitInput.type = "number";
+  limitInput.min = "1";
+  limitInput.max = "50";
+  limitInput.value = String(plan.result_limit);
+  limitInput.setAttribute("aria-label", "Maximum websites to return");
+  controls.append(limitInput);
+  controls.append(document.createTextNode("You can adjust this before searching."));
+
+  card.append(heading, query, controls);
+  if (plan.fallback_used) {
+    const warning = document.createElement("div");
+    warning.className = "fallback-note";
+    warning.textContent =
+      "The local model did not respond after retries. This query is based on your original request; please review it carefully.";
+    card.append(warning);
+  }
+
+  const actions = addActionRow(card);
+  const approveButton = makeButton("Approve & search Maps", "primary-button", async () => {
+    const limit = Number.parseInt(limitInput.value, 10);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+      limitInput.setCustomValidity("Choose a result limit from 1 to 50.");
+      limitInput.reportValidity();
+      return;
+    }
+    limitInput.setCustomValidity("");
+    approveButton.disabled = true;
+    setWorkflow(2, [1]);
+    setBusy(true);
+    setActivity("Searching Google Maps for approved results…", true);
+    await runApprovedSearch({
+      flowId: plan.flow_id,
+      mapsQuery: plan.maps_query,
+      resultLimit: limit,
+      card,
+      approveButton,
+    });
+  });
+  const rejectButton = makeButton("Discard plan", "quiet-button", () => {
+    card.remove();
+    addMessage("assistant", "Search plan discarded. Enter a new request whenever you are ready.");
+    setWorkflow(1);
+  });
+  actions.append(approveButton, rejectButton);
+  container.append(card);
+}
+
+async function runApprovedSearch(plan) {
+  try {
+    const data = await postJson("/api/search", {
+      flow_id: plan.flowId,
+      maps_query: plan.mapsQuery,
+      result_limit: plan.resultLimit,
+    });
+    const assistant = addMessage(
+      "assistant",
+      data.websites.length
+        ? `Google Maps returned ${data.websites.length} website(s), within your limit of ${plan.resultLimit}. Review the list and choose which sites the email agent may inspect.`
+        : "Google Maps returned no website links for that query. You can revise the search and try again.",
+    );
+    if (data.websites.length) {
+      renderWebsiteReview(
+        assistant.querySelector(".message-content"),
+        data.websites,
+        plan.flowId,
+      );
+      setWorkflow(2, [1]);
+    }
+  } catch (error) {
+    const assistant = addMessage(
+      "assistant",
+      error.retryable
+        ? `${error.message} No results were fabricated. You can retry the approved search.`
+        : error.message,
+    );
+    if (error.retryable) {
+      const actions = addActionRow(assistant.querySelector(".message-content"));
+      actions.append(
+        makeButton("Retry approved search", "primary-button", async (event) => {
+          event.currentTarget.disabled = true;
+          setBusy(true);
+          setActivity("Retrying the approved Google Maps search…", true);
+          await runApprovedSearch(plan);
+        }),
+      );
+    }
+  } finally {
+    setBusy(false);
+    setActivity("", false);
+  }
+}
+
+function renderWebsiteReview(container, websites, flowId) {
+  const card = document.createElement("section");
+  card.className = "review-card";
+  const heading = document.createElement("div");
+  heading.className = "review-heading";
+  heading.textContent = "Select websites for email discovery";
   const count = document.createElement("span");
-  count.className = "count-pill";
-  count.textContent = `${websites.length} found`;
+  count.className = "result-count";
+  count.textContent = `${websites.length} returned`;
   heading.append(count);
 
   const list = document.createElement("div");
   list.className = "website-list";
   websites.forEach((website, index) => {
+    const label = document.createElement("label");
+    label.className = "website-choice";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = website;
+    checkbox.checked = true;
     const link = document.createElement("a");
-    link.className = "website-item";
     link.href = website;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    const number = document.createElement("span");
-    number.className = "website-number";
-    number.textContent = `${index + 1}.`;
-    link.append(number, document.createTextNode(website));
-    list.append(link);
+    link.textContent = `${index + 1}. ${website}`;
+    label.append(checkbox, link);
+    list.append(label);
   });
 
-  card.append(heading, list);
+  const actions = addActionRow(card);
+  const approveButton = makeButton("Approve selection & find emails", "primary-button", async () => {
+    const selected = [...list.querySelectorAll("input:checked")].map((checkbox) => checkbox.value);
+    if (!selected.length) {
+      addMessage("assistant", "Select at least one website before approving email discovery.");
+      return;
+    }
+    approveButton.disabled = true;
+    setWorkflow(3, [1, 2]);
+    setBusy(true);
+    setActivity(`Checking public pages on ${selected.length} approved website(s)…`, true);
+    try {
+      const data = await postJson("/api/emails", {
+        flow_id: flowId,
+        websites: selected,
+      });
+      const emailMessage = addMessage(
+        "assistant",
+        "Email discovery is complete. Review the publicly listed addresses before any outreach.",
+      );
+      renderEmailReview(emailMessage.querySelector(".message-content"), data.results);
+      setWorkflow(3, [1, 2]);
+    } catch (error) {
+      const failure = addMessage("assistant", `${error.message} No email was sent.`);
+      if (error.retryable) {
+        const retryActions = addActionRow(failure.querySelector(".message-content"));
+        retryActions.append(
+          makeButton("Retry approved email search", "primary-button", () => {
+            approveButton.disabled = false;
+            approveButton.click();
+          }),
+        );
+      } else {
+        approveButton.disabled = false;
+      }
+    } finally {
+      setBusy(false);
+      setActivity("", false);
+    }
+  });
+
+  const downloadButton = makeButton("Download websites CSV", "quiet-button", () => {
+    downloadCsv(
+      "lead_websites.csv",
+      ["website"],
+      websites.map((website) => [website]),
+    );
+  });
+  actions.append(approveButton, downloadButton);
+  card.append(heading, list, actions);
   container.append(card);
 }
 
-function renderEmailResults(container, results) {
+function renderEmailReview(container, results) {
   const card = document.createElement("section");
-  card.className = "result-card email-results";
-  const heading = document.createElement("p");
-  heading.className = "result-heading";
-  heading.textContent = "Publicly listed emails";
-  const emailCount = results.reduce((sum, result) => sum + result.emails.length, 0);
+  card.className = "review-card";
+  const heading = document.createElement("div");
+  heading.className = "review-heading";
+  heading.textContent = "Review extracted contacts";
+  const total = results.reduce((sum, item) => sum + item.emails.length, 0);
   const count = document.createElement("span");
-  count.className = "count-pill";
-  count.textContent = `${emailCount} found`;
+  count.className = "result-count";
+  count.textContent = `${total} email(s)`;
   heading.append(count);
-  card.append(heading);
 
-  const rows = document.createElement("div");
+  const list = document.createElement("div");
+  list.className = "email-list";
   results.forEach((result) => {
-    const domain = new URL(result.website).hostname.replace(/^www\./, "");
-    if (result.emails.length === 0) {
+    const host = new URL(result.website).hostname.replace(/^www\./, "");
+    if (!result.emails.length) {
       const row = document.createElement("div");
       row.className = "email-row";
       const site = document.createElement("span");
-      site.className = "email-domain";
-      site.textContent = domain;
+      site.className = "email-site";
+      site.textContent = host;
       const note = document.createElement("span");
-      note.className = result.error ? "error-text" : "email-empty";
-      note.textContent = result.error ? `Could not finish: ${result.error}` : "No email found";
+      note.className = result.error ? "error-text" : "empty-email";
+      note.textContent = result.error || "No public email found";
       row.append(site, note);
-      rows.append(row);
+      list.append(row);
       return;
     }
-
     result.emails.forEach((email) => {
       const row = document.createElement("div");
       row.className = "email-row";
       const site = document.createElement("span");
-      site.className = "email-domain";
-      site.textContent = domain;
+      site.className = "email-site";
+      site.textContent = host;
       const address = document.createElement("a");
       address.className = "email-address";
       address.href = `mailto:${email}`;
       address.textContent = email;
       row.append(site, address);
-      rows.append(row);
+      list.append(row);
     });
   });
-  card.append(rows);
 
-  const actions = document.createElement("div");
-  actions.className = "action-row";
+  const actions = addActionRow(card);
+  const markReviewed = makeButton("Mark contacts reviewed", "primary-button", (event) => {
+    event.currentTarget.disabled = true;
+    event.currentTarget.textContent = "Reviewed";
+    setWorkflow(3, [1, 2, 3]);
+  });
   actions.append(
-    makeButton("Download CSV", "secondary-action", () => downloadCsv(results)),
+    makeButton(
+      "Download contacts CSV",
+      "quiet-button",
+      () => downloadEmailCsv(results),
+    ),
+    markReviewed,
     Object.assign(document.createElement("span"), {
-      className: "small-note",
-      textContent: "Review contacts and follow applicable email rules.",
+      className: "action-note",
+      textContent: "No outreach is sent by this app.",
     }),
   );
-  card.append(actions);
+  card.append(heading, list, actions);
   container.append(card);
 }
 
@@ -136,93 +355,60 @@ function csvEscape(value) {
   return `"${String(value).replaceAll('"', '""')}"`;
 }
 
-function downloadCsv(results) {
-  const rows = [["website", "public_email", "pages_visited", "crawl_note"]];
-  results.forEach((result) => {
-    const emails = result.emails.length ? result.emails : [""];
-    emails.forEach((email) => rows.push([
-      result.website,
-      email,
-      result.pages_visited,
-      result.error || "",
-    ]));
-  });
-  const csv = rows.map((row) => row.map(csvEscape).join(",")).join("\r\n");
+function downloadCsv(filename, headers, rows) {
+  const csv = [headers, ...rows]
+    .map((row) => row.map(csvEscape).join(","))
+    .join("\r\n");
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = "lead_contacts.csv";
+  link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
 }
 
-async function submitSearch(message) {
+function downloadEmailCsv(results) {
+  const rows = [];
+  results.forEach((result) => {
+    const emails = result.emails.length ? result.emails : [""];
+    emails.forEach((email) => {
+      rows.push([
+        result.website,
+        email,
+        result.pages_visited,
+        result.error || "",
+      ]);
+    });
+  });
+  downloadCsv(
+    "lead_contacts.csv",
+    ["website", "public_email", "pages_visited", "crawl_note"],
+    rows,
+  );
+}
+
+async function submitRequest(message) {
   welcome.hidden = true;
+  setWorkflow(1);
   addMessage("user", message);
-  const pending = addMessage("assistant", "I’m translating your request and searching Google Maps.");
-  activityText.textContent = "Searching Google Maps…";
-  activity.hidden = false;
-  sendButton.disabled = true;
+  const pending = addMessage("assistant", "Preparing a search plan for your review.");
+  setBusy(true);
+  setActivity("Preparing your search plan…", true);
 
   try {
-    const response = await fetch("/api/search", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message }),
-    });
-    const data = await response.json();
+    const plan = await postJson("/api/plan", { message });
     pending.remove();
-    if (!response.ok) throw new Error(data.error || "Search failed.");
-
-    latestWebsites = data.websites;
     const assistant = addMessage(
       "assistant",
-      `I searched Google Maps for “${data.maps_query}” and found ${data.websites.length} website(s).`,
+      "Here is the proposed Google Maps search. Review it and approve before I search.",
     );
-    if (!data.websites.length) {
-      const note = document.createElement("p");
-      note.className = "small-note";
-      note.textContent = "Try another category or location.";
-      assistant.querySelector(".message-content").append(note);
-      return;
-    }
-
-    const content = assistant.querySelector(".message-content");
-    renderWebsites(content, data.websites);
-    const actionRow = document.createElement("div");
-    actionRow.className = "action-row";
-    const emailButton = makeButton("Find public emails", "primary-action", async () => {
-      emailButton.disabled = true;
-      activityText.textContent = "Checking public pages for contact emails…";
-      activity.hidden = false;
-      try {
-        const emailResponse = await fetch("/api/emails", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ websites: latestWebsites }),
-        });
-        const emailData = await emailResponse.json();
-        if (!emailResponse.ok) throw new Error(emailData.error || "Email search failed.");
-        const emailMessage = addMessage(
-          "assistant",
-          "Email search is complete. These addresses were found on publicly accessible pages.",
-        );
-        renderEmailResults(emailMessage.querySelector(".message-content"), emailData.results);
-      } catch (error) {
-        addMessage("assistant", error.message);
-        emailButton.disabled = false;
-      } finally {
-        activity.hidden = true;
-      }
-    });
-    actionRow.append(emailButton);
-    content.append(actionRow);
+    showPlan(assistant.querySelector(".message-content"), plan);
   } catch (error) {
     pending.remove();
-    addMessage("assistant", error.message || "The search could not be completed.");
+    addMessage("assistant", error.message || "Could not prepare a search plan.");
   } finally {
-    activity.hidden = true;
-    sendButton.disabled = false;
+    setBusy(false);
+    setActivity("", false);
     input.focus();
   }
 }
@@ -230,10 +416,10 @@ async function submitSearch(message) {
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   const message = input.value.trim();
-  if (!message || sendButton.disabled) return;
+  if (!message || busy) return;
   input.value = "";
   input.style.height = "auto";
-  submitSearch(message);
+  submitRequest(message);
 });
 
 input.addEventListener("keydown", (event) => {
@@ -245,9 +431,30 @@ input.addEventListener("keydown", (event) => {
 
 input.addEventListener("input", () => {
   input.style.height = "auto";
-  input.style.height = `${Math.min(input.scrollHeight, 110)}px`;
+  input.style.height = `${Math.min(input.scrollHeight, 100)}px`;
 });
 
-document.querySelectorAll(".suggestion").forEach((button) => {
-  button.addEventListener("click", () => submitSearch(button.textContent));
+document.querySelectorAll(".example-card").forEach((button) => {
+  button.addEventListener("click", () => {
+    const text = button.innerText.replace(/\s+/g, " ").trim();
+    submitRequest(text);
+  });
 });
+
+async function refreshHealth() {
+  try {
+    const response = await fetch("/api/health");
+    const health = await response.json();
+    const trackingAvailable = health.tracking.status === "available";
+    const allAvailable = trackingAvailable && health.ollama === "available";
+    healthStatus.textContent = allAvailable
+      ? "All systems online"
+      : `Fallback mode · Ollama ${health.ollama}`;
+    document.querySelector(".health-pill").classList.toggle("degraded", !allAvailable);
+  } catch {
+    healthStatus.textContent = "Status unavailable";
+    document.querySelector(".health-pill").classList.add("degraded");
+  }
+}
+
+refreshHealth();

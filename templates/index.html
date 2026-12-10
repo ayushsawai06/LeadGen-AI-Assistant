@@ -3,76 +3,104 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f5f7fb">
-    <title>LeadGen AI Assistant</title>
+    <meta name="theme-color" content="#111a2b">
+    <title>LeadGen | Prospecting Assistant</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <script src="{{ url_for('static', filename='app.js') }}" defer></script>
   </head>
   <body>
-    <main class="app-shell">
+    <div class="app-shell">
       <aside class="sidebar">
-        <a class="brand" href="/" aria-label="LeadGen AI home">
-          <span class="brand-mark">L</span>
-          <span>LeadGen <strong>AI</strong></span>
+        <a class="brand" href="/" aria-label="LeadGen home">
+          <span class="brand-symbol">L</span>
+          <span>lead<span class="brand-light">gen</span></span>
         </a>
-        <div class="sidebar-section">
-          <p class="eyebrow">YOUR WORKSPACE</p>
-          <div class="nav-item active"><span class="nav-icon">✳</span> Lead assistant</div>
-          <div class="sidebar-note">
-            <span class="status-dot"></span>
-            <span>Local Ollama model<br><strong>qwen2.5:3b</strong></span>
-          </div>
-        </div>
-        <div class="sidebar-footer">
-          <span class="shield-icon">✓</span>
-          <span>Runs locally on your machine</span>
+
+        <div class="workspace-label">WORKSPACE</div>
+        <a class="nav-link active" href="/">
+          <span class="nav-glyph">&#10022;</span>
+          <span>Prospecting assistant</span>
+        </a>
+
+        <section class="workflow-card" aria-label="Human review workflow">
+          <div class="workflow-title">REVIEW CHECKPOINTS</div>
+          <ol class="workflow-list">
+            <li class="workflow-step current" id="step-plan">
+              <span class="step-number">01</span>
+              <span><strong>Search plan</strong><small>Approve the Maps query</small></span>
+            </li>
+            <li class="workflow-step" id="step-websites">
+              <span class="step-number">02</span>
+              <span><strong>Websites</strong><small>Select which sites to review</small></span>
+            </li>
+            <li class="workflow-step" id="step-emails">
+              <span class="step-number">03</span>
+              <span><strong>Contacts</strong><small>Review before outreach</small></span>
+            </li>
+          </ol>
+        </section>
+
+        <div class="sidebar-bottom">
+          <span class="local-indicator"></span>
+          <span><strong>Local AI</strong><small>Ollama / qwen2.5:3b</small></span>
+          <span class="local-check" aria-label="Local model">&#10003;</span>
         </div>
       </aside>
 
-      <section class="workspace">
+      <main class="main-content">
         <header class="topbar">
-          <div>
-            <p class="eyebrow">PROSPECTING WORKSPACE</p>
-            <h1>Lead assistant</h1>
+          <div class="breadcrumb"><span>Lead workspace</span><span class="crumb-separator">/</span><strong>New search</strong></div>
+          <div class="topbar-right">
+            <span class="health-pill"><span class="health-dot"></span><span id="health-status">Checking services</span></span>
+            <span class="model-pill">QWEN 2.5 3B</span>
           </div>
-          <div class="topbar-badge"><span class="status-dot"></span> Ready to help</div>
         </header>
 
-        <section class="chat-panel" aria-label="Lead generation assistant">
+        <section class="conversation" aria-label="Lead generation conversation">
           <div class="welcome" id="welcome">
-            <div class="assistant-avatar">L</div>
-            <p class="eyebrow">YOUR AI PROSPECTING PARTNER</p>
-            <h2>Who are you looking to reach?</h2>
-            <p>Describe a type of company and location. I’ll search Google Maps and find their websites.</p>
-            <div class="suggestions" aria-label="Example searches">
-              <button type="button" class="suggestion">AI companies in Nagpur</button>
-              <button type="button" class="suggestion">Dental clinics in Pune</button>
-              <button type="button" class="suggestion">Solar installers in Jaipur</button>
+            <div class="welcome-icon">&#10022;</div>
+            <p class="overline">YOUR PROSPECTING COPILOT</p>
+            <h1>Find the right companies.<br><span>Review every step.</span></h1>
+            <p class="welcome-copy">Tell me what kind of companies you are looking for. I will prepare a search plan and wait for your approval before searching.</p>
+            <div class="prompt-examples" aria-label="Example searches">
+              <button type="button" class="example-card">
+                <span class="example-icon">&#9673;</span>
+                <span><strong>10 software companies</strong><small>in Pune</small></span>
+                <span class="example-arrow">&#8599;</span>
+              </button>
+              <button type="button" class="example-card">
+                <span class="example-icon">&#9672;</span>
+                <span><strong>AI startups</strong><small>in Nagpur</small></span>
+                <span class="example-arrow">&#8599;</span>
+              </button>
             </div>
           </div>
 
           <div class="messages" id="messages" aria-live="polite"></div>
           <div class="activity" id="activity" hidden>
-            <span class="spinner"></span>
-            <span id="activity-text">Searching Google Maps…</span>
+            <span class="spinner" aria-hidden="true"></span>
+            <span id="activity-text">Preparing your search plan</span>
           </div>
 
           <form class="composer" id="chat-form">
             <label class="sr-only" for="message-input">Describe the companies you want to find</label>
             <textarea id="message-input" name="message" rows="1" maxlength="500"
-              placeholder="Try “AI companies in Nagpur”" required></textarea>
-            <button class="send-button" type="submit" aria-label="Send request">
-              <span>Send</span><span aria-hidden="true">↑</span>
+              placeholder="For example: 10 software companies in Pune" required></textarea>
+            <button class="send-button" type="submit" aria-label="Create search plan">
+              <span>Plan search</span><span aria-hidden="true">&#8593;</span>
             </button>
-            <p class="composer-hint">Enter to send · Shift + Enter for a new line</p>
+            <div class="composer-footer">
+              <span>Enter to submit <span class="key-hint">Shift + Enter</span> for a new line</span>
+              <span>Results are capped to your requested count (10 by default)</span>
+            </div>
           </form>
         </section>
 
-        <footer class="privacy-note">
-          Email extraction checks publicly accessible pages only. Review applicable laws,
-          website terms, and opt-out requirements before contacting anyone. No emails are sent.
+        <footer class="privacy-footer">
+          <span class="privacy-icon">&#9670;</span>
+          You approve the search and website selection. Email discovery is public-page only; no messages are sent.
         </footer>
-      </section>
-    </main>
+      </main>
+    </div>
   </body>
 </html>

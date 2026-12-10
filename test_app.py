@@ -3,6 +3,16 @@ from unittest.mock import patch
 
 import app as lead_app
 from email_parser_agent import _extract_page_data, _validate_public_url
+from model import (
+    create_search_plan,
+    extract_result_limit,
+    load_website_parser,
+    registered_agents,
+    website_search_agent,
+)
+from mlflow.exceptions import MlflowException
+from selenium.common.exceptions import WebDriverException
+from observability import track_task, tracking_health
 
 
 class LeadAssistantRouteTests(unittest.TestCase):
@@ -10,51 +20,199 @@ class LeadAssistantRouteTests(unittest.TestCase):
         lead_app.app.config["TESTING"] = True
         self.client = lead_app.app.test_client()
 
-    def test_homepage_loads_chatbot(self):
+    def test_homepage_loads_review_workflow(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Lead assistant", response.data)
+        self.assertIn(b"Review every step", response.data)
 
-    def test_search_rejects_empty_request(self):
-        response = self.client.post("/api/search", json={"message": " "})
-        self.assertEqual(response.status_code, 400)
-
-    @patch.object(lead_app.website_parser, "parse_google_maps")
-    @patch.object(lead_app, "create_maps_query", return_value="AI companies Nagpur")
-    def test_search_uses_ollama_query_and_parser(self, create_query, parse_maps):
-        parse_maps.return_value = ["https://example.com"]
-
-        response = self.client.post(
-            "/api/search",
-            json={"message": "AI companies in Nagpur"},
-        )
+    def test_search_plan_waits_for_review_and_includes_limit(self):
+        plan = {
+            "maps_query": "software companies in Pune",
+            "result_limit": 10,
+            "fallback_used": False,
+            "fallback_reason": None,
+        }
+        with patch.object(lead_app, "run_agent", return_value=plan) as run_agent:
+            response = self.client.post(
+                "/api/plan",
+                json={"message": "Give me 10 software company websites in Pune"},
+            )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json["maps_query"], "AI companies Nagpur")
-        self.assertEqual(response.json["websites"], ["https://example.com"])
-        create_query.assert_called_once()
-        parse_maps.assert_called_once_with("AI companies Nagpur", headless=True)
+        self.assertEqual(response.json["result_limit"], 10)
+        self.assertEqual(response.json["maps_query"], "software companies in Pune")
+        run_agent.assert_called_once_with(
+            "query_planner",
+            user_request="Give me 10 software company websites in Pune",
+        )
 
-    def test_email_route_requires_websites(self):
-        response = self.client.post("/api/emails", json={"websites": []})
+    def test_search_rejects_empty_plan(self):
+        response = self.client.post("/api/plan", json={"message": " "})
         self.assertEqual(response.status_code, 400)
 
-    @patch.object(lead_app, "extract_emails_from_websites")
-    def test_email_route_returns_extractor_results(self, extract_emails):
-        extract_emails.return_value = [
-            {"website": "https://example.com", "emails": ["hello@example.com"]}
-        ]
+    def test_maps_search_enforces_approved_limit(self):
+        result = {
+            "websites": [f"https://company{number}.example" for number in range(10)],
+            "attempts": 1,
+        }
+        with patch.object(lead_app, "run_agent", return_value=result) as run_agent:
+            response = self.client.post(
+                "/api/search",
+                json={
+                    "flow_id": "test-flow",
+                    "maps_query": "software companies in Pune",
+                    "result_limit": 3,
+                },
+            )
 
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json["websites"]), 3)
+        run_agent.assert_called_once_with(
+            "website_search",
+            maps_query="software companies in Pune",
+            result_limit=3,
+        )
+
+    def test_maps_search_rejects_invalid_limit(self):
+        response = self.client.post(
+            "/api/search",
+            json={
+                "flow_id": "test-flow",
+                "maps_query": "software companies",
+                "result_limit": 51,
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_email_route_requires_approved_websites(self):
         response = self.client.post(
             "/api/emails",
-            json={"websites": ["https://example.com"]},
+            json={"flow_id": "test-flow", "websites": []},
         )
+        self.assertEqual(response.status_code, 400)
+
+    def test_email_route_returns_extractor_results(self):
+        result = {
+            "results": [
+                {"website": "https://example.com", "emails": ["hello@example.com"]}
+            ]
+        }
+        with patch.object(lead_app, "run_agent", return_value=result) as run_agent:
+            response = self.client.post(
+                "/api/emails",
+                json={
+                    "flow_id": "test-flow",
+                    "websites": ["https://example.com"],
+                },
+            )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["results"][0]["emails"], ["hello@example.com"])
+        run_agent.assert_called_once_with(
+            "email_extractor",
+            websites=["https://example.com"],
+        )
+
+    def test_health_reports_agents_and_tracking(self):
+        with patch.object(lead_app, "ollama_health", return_value="available"):
+            response = self.client.get("/api/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("query_planner", response.json["agents"])
+        self.assertEqual(response.json["tracking"]["status"], "available")
 
 
-class EmailParserTests(unittest.TestCase):
+class AgentAndEmailTests(unittest.TestCase):
+    def test_requested_result_limit_defaults_and_caps(self):
+        self.assertEqual(extract_result_limit("software companies in Pune"), 10)
+        self.assertEqual(
+            extract_result_limit("Give me 10 company websites in Pune"),
+            10,
+        )
+        self.assertEqual(extract_result_limit("top 99 software companies"), 50)
+
+    @patch(
+        "model._request_ollama_json",
+        return_value={
+            "maps_query": "show me software companies in Pune websites count:10 near me"
+        },
+    )
+    def test_search_plan_removes_count_and_unrequested_near_me(self, request_model):
+        plan = create_search_plan("Give me 10 software company websites in Pune")
+
+        self.assertEqual(plan["maps_query"], "software companies in Pune")
+        self.assertEqual(plan["result_limit"], 10)
+        self.assertFalse(plan["fallback_used"])
+        request_model.assert_called_once()
+
+    @patch("model._request_ollama_json", side_effect=RuntimeError("Ollama timeout"))
+    def test_search_plan_falls_back_to_original_request(self, request_model):
+        plan = create_search_plan("Give me 10 software company websites in Pune")
+
+        self.assertEqual(plan["maps_query"], "software company in Pune")
+        self.assertEqual(plan["result_limit"], 10)
+        self.assertTrue(plan["fallback_used"])
+        self.assertIn("Ollama timeout", plan["fallback_reason"])
+
+    @patch("model.time.sleep")
+    @patch("model.load_website_parser")
+    def test_maps_agent_retries_and_surfaces_final_failure(self, load_parser, sleep):
+        parser_module = load_parser.return_value
+        parser_module.parse_google_maps.side_effect = WebDriverException("browser unavailable")
+
+        with self.assertRaisesRegex(RuntimeError, "three attempts"):
+            website_search_agent("software companies", 10)
+
+        self.assertEqual(parser_module.parse_google_maps.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_custom_agents_are_registered_in_model_base(self):
+        self.assertEqual(
+            registered_agents(),
+            ["email_extractor", "query_planner", "website_search"],
+        )
+
+    def test_google_maps_parser_stops_after_requested_website_count(self):
+        parser_module = load_website_parser()
+
+        class FakeAnchor:
+            def __init__(self, href):
+                self.href = href
+
+            def get_attribute(self, name):
+                return self.href
+
+        class FakeDriver:
+            def get(self, url):
+                self.url = url
+
+            def find_element(self, by, selector):
+                return object()
+
+            def find_elements(self, by, selector):
+                return [
+                    FakeAnchor("https://one.example"),
+                    FakeAnchor("https://two.example"),
+                    FakeAnchor("https://three.example"),
+                ]
+
+            def quit(self):
+                self.closed = True
+
+        driver = FakeDriver()
+        with (
+            patch.object(parser_module, "build_driver", return_value=driver),
+            patch.object(parser_module, "WebDriverWait") as wait,
+        ):
+            wait.return_value.until.return_value = True
+            websites = parser_module.parse_google_maps(
+                "software companies",
+                headless=True,
+                max_results=2,
+            )
+
+        self.assertEqual(websites, ["https://one.example", "https://two.example"])
+        self.assertTrue(driver.closed)
+
     def test_extracts_visible_and_mailto_addresses_and_same_site_links(self):
         html = """
         <html><body>
@@ -74,6 +232,23 @@ class EmailParserTests(unittest.TestCase):
     def test_rejects_private_network_urls(self):
         with self.assertRaises(ValueError):
             _validate_public_url("http://127.0.0.1")
+
+    def test_observability_records_successful_agent_stages(self):
+        with track_task("unit_test", "test-flow") as tracker:
+            tracker.metric("website_count", 10)
+
+        self.assertEqual(tracking_health()["status"], "available")
+
+    @patch(
+        "observability._get_client",
+        side_effect=MlflowException("tracking database is temporarily unavailable"),
+    )
+    def test_observability_failure_does_not_stop_agent_work(self, get_client):
+        with track_task("unit_test_fallback", "test-flow") as tracker:
+            tracker.metric("website_count", 1)
+
+        self.assertEqual(tracker.tracking_status, "degraded")
+        get_client.assert_called_once()
 
 
 if __name__ == "__main__":

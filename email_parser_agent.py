@@ -7,6 +7,8 @@ from urllib.parse import urldefrag, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 
 EMAIL_PATTERN = re.compile(
@@ -141,6 +143,18 @@ def extract_emails_from_website(
     visited = set()
     emails = set()
     session = requests.Session()
+    retry_policy = Retry(
+        total=2,
+        connect=2,
+        read=2,
+        status=2,
+        backoff_factor=0.25,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=frozenset({"GET"}),
+    )
+    adapter = HTTPAdapter(max_retries=retry_policy)
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
 
     while pending and len(visited) < max_pages:
         page_url = pending.popleft()

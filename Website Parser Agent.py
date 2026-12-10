@@ -41,10 +41,18 @@ def is_public_website(link: str) -> bool:
     )
 
 
-def parse_google_maps(query: str, headless: bool = False) -> list[str]:
+def parse_google_maps(
+    query: str,
+    headless: bool = False,
+    max_results: int = 10,
+) -> list[str]:
+    if not 1 <= max_results <= 50:
+        raise ValueError("max_results must be between 1 and 50.")
+
     search_url = f"https://www.google.com/maps/search/{quote_plus(query)}"
     driver = build_driver(headless)
     websites: list[str] = []
+    seen_websites: set[str] = set()
 
     try:
         driver.get(search_url)
@@ -62,7 +70,15 @@ def parse_google_maps(query: str, headless: bool = False) -> list[str]:
                 except Exception:
                     continue
                 if link and is_public_website(link):
-                    websites.append(link.split("#", 1)[0])
+                    website = link.split("#", 1)[0]
+                    if website not in seen_websites:
+                        seen_websites.add(website)
+                        websites.append(website)
+                        if len(websites) >= max_results:
+                            break
+
+            if len(websites) >= max_results:
+                break
 
             state = driver.execute_script(
                 """

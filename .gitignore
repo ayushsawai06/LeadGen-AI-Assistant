@@ -5,3 +5,8 @@ website_list.txt
 lead_contacts.csv
 .env
 .pytest_cache/
+mlruns/
+logs/
+mlflow.db
+mlflow.db-shm
+mlflow.db-wal

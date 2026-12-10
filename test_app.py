@@ -11,8 +11,14 @@ from model import (
     website_search_agent,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.tracking import MlflowClient
 from selenium.common.exceptions import WebDriverException
-from observability import track_task, tracking_health
+from observability import (
+    EXPERIMENT_NAME,
+    TRACKING_URI,
+    track_task,
+    tracking_health,
+)
 
 
 class LeadAssistantRouteTests(unittest.TestCase):
@@ -234,10 +240,24 @@ class AgentAndEmailTests(unittest.TestCase):
             _validate_public_url("http://127.0.0.1")
 
     def test_observability_records_successful_agent_stages(self):
-        with track_task("unit_test", "test-flow") as tracker:
+        with track_task("unit_test_trace", "test-flow", user_request="sample query") as tracker:
             tracker.metric("website_count", 10)
+            tracker.output(website_count=10)
 
         self.assertEqual(tracking_health()["status"], "available")
+        client = MlflowClient(tracking_uri=TRACKING_URI)
+        experiment = client.get_experiment_by_name(EXPERIMENT_NAME)
+        traces = client.search_traces(
+            experiment_ids=[experiment.experiment_id],
+            max_results=100,
+            flush=True,
+        )
+        span_names = {
+            span.name
+            for trace in traces
+            for span in trace.data.spans
+        }
+        self.assertIn("unit_test_trace", span_names)
 
     @patch(
         "observability._get_client",

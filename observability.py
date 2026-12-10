@@ -6,7 +6,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import mlflow
 from mlflow.exceptions import MlflowException
+from mlflow.entities import SpanType
+from mlflow.entities.trace_location import MlflowExperimentLocation
 from mlflow.tracking import MlflowClient
 
 
@@ -16,12 +19,18 @@ TRACKING_PATH = ROOT / "mlruns"
 DATABASE_PATH = ROOT / "mlflow.db"
 TRACKING_URI = f"sqlite:///{DATABASE_PATH.as_posix()}"
 EVENT_LOG_PATH = ROOT / "logs" / "agent_flow.jsonl"
+mlflow.set_tracking_uri(TRACKING_URI)
 
 _client: MlflowClient | None = None
 _experiment_id: str | None = None
 _client_lock = threading.Lock()
 _logger = logging.getLogger("leadgen.observability")
 _logger.setLevel(logging.INFO)
+_SPAN_TYPES = {
+    "query_plan": SpanType.LLM,
+    "google_maps_search": SpanType.TOOL,
+    "email_extraction": SpanType.AGENT,
+}
 
 
 def _write_event(event: dict[str, Any]) -> None:
@@ -38,6 +47,7 @@ def _write_event(event: dict[str, Any]) -> None:
 def _get_client() -> tuple[MlflowClient, str]:
     global _client, _experiment_id
     with _client_lock:
+        mlflow.set_tracking_uri(TRACKING_URI)
         if _client is None:
             _client = MlflowClient(tracking_uri=TRACKING_URI)
         if _experiment_id is None:
@@ -59,9 +69,13 @@ class FlowTracker:
         self.client: MlflowClient | None = None
         self.run_id: str | None = None
         self.tracking_status = "available"
+        self.outputs: dict[str, Any] = {}
+        self.span_context = None
+        self.span = None
 
     def __enter__(self):
         self.started_at = time.perf_counter()
+        experiment_id = None
         try:
             self.client, experiment_id = _get_client()
             run = self.client.create_run(
@@ -83,15 +97,76 @@ class FlowTracker:
                     "error": str(error),
                 }
             )
+
+        span_context = None
+        span = None
+        try:
+            span_context = mlflow.start_span(
+                name=self.stage,
+                span_type=_SPAN_TYPES.get(self.stage, SpanType.TASK),
+                attributes={"flow_id": self.flow_id, "stage": self.stage},
+                trace_destination=(
+                    MlflowExperimentLocation(experiment_id=experiment_id)
+                    if experiment_id is not None
+                    else None
+                ),
+                run_id=self.run_id,
+            )
+            span = span_context.__enter__()
+            span.set_inputs({"flow_id": self.flow_id, **self.params})
+            self.span_context = span_context
+            self.span = span
+        except Exception:
+            self.tracking_status = "degraded"
+            _logger.exception(
+                "Could not start MLflow trace for flow %s stage %s; continuing without tracing.",
+                self.flow_id,
+                self.stage,
+            )
+            if span_context is not None and span is not None:
+                try:
+                    span_context.__exit__(None, None, None)
+                except Exception:
+                    _logger.exception("Could not close the incomplete MLflow span.")
         return self
 
     def metric(self, name: str, value: int | float) -> None:
         self.metrics[name] = float(value)
 
+    def output(self, **values: Any) -> None:
+        self.outputs.update(values)
+
     def __exit__(self, exc_type, exc_value, traceback):
         duration = time.perf_counter() - self.started_at
         status = "FAILED" if exc_type else "FINISHED"
         self.metrics["duration_seconds"] = duration
+
+        if self.span is not None and self.span_context is not None:
+            span_outputs = {
+                "status": status.lower(),
+                "outputs": self.outputs,
+                "metrics": self.metrics,
+            }
+            if exc_value is not None:
+                span_outputs["error"] = str(exc_value)
+            try:
+                self.span.set_outputs(span_outputs)
+            except Exception:
+                self.tracking_status = "degraded"
+                _logger.exception(
+                    "Could not set MLflow trace outputs for flow %s stage %s.",
+                    self.flow_id,
+                    self.stage,
+                )
+            try:
+                self.span_context.__exit__(exc_type, exc_value, traceback)
+            except Exception:
+                self.tracking_status = "degraded"
+                _logger.exception(
+                    "Could not finish MLflow trace for flow %s stage %s.",
+                    self.flow_id,
+                    self.stage,
+                )
 
         if self.client is not None and self.run_id is not None:
             try:
@@ -119,6 +194,7 @@ class FlowTracker:
             "tracking_status": self.tracking_status,
             "duration_seconds": round(duration, 3),
             "params": self.params,
+            "outputs": self.outputs,
             "metrics": self.metrics,
         }
         if exc_value is not None:

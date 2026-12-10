@@ -60,10 +60,19 @@ def plan_search():
 
     try:
         flow_id = uuid4().hex
-        with track_task("query_plan", flow_id) as observation:
+        with track_task(
+            "query_plan",
+            flow_id,
+            user_request=user_request.strip(),
+        ) as observation:
             plan = run_agent("query_planner", user_request=user_request.strip())
             observation.metric("result_limit", plan["result_limit"])
             observation.metric("fallback_used", int(plan["fallback_used"]))
+            observation.output(
+                maps_query=plan["maps_query"],
+                result_limit=plan["result_limit"],
+                fallback_used=plan["fallback_used"],
+            )
     except RuntimeError as error:
         return jsonify(error=str(error)), 503
 
@@ -99,6 +108,10 @@ def search():
             )
             observation.metric("website_count", len(result["websites"]))
             observation.metric("retry_count", result["attempts"] - 1)
+            observation.output(
+                website_count=len(result["websites"]),
+                attempts=result["attempts"],
+            )
     except RuntimeError as error:
         return jsonify(error=str(error), retryable=True), 502
 
@@ -133,6 +146,10 @@ def find_emails():
             email_count = sum(len(item["emails"]) for item in result["results"])
             observation.metric("email_count", email_count)
             observation.metric("website_count", len(result["results"]))
+            observation.output(
+                website_count=len(result["results"]),
+                email_count=email_count,
+            )
     except RuntimeError as error:
         return jsonify(error=str(error), retryable=True), 502
 

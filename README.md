@@ -5,6 +5,47 @@ collects company websites. Search plans and website selections require human
 approval. A separate agent can inspect approved sites for publicly listed
 email addresses; it does not send email.
 
+## Project workflow
+
+```mermaid
+flowchart TD
+    User[User request] --> Flask[Flask app]
+    Flask --> Planner[Ollama query planner]
+    Planner -->|Model unavailable| PlanFallback[Sanitized request fallback]
+    Planner -->|Plan ready| PlanReview{Human approves search plan}
+    PlanFallback --> PlanReview
+    PlanReview -->|Approve| Maps[Google Maps website search<br/>up to 3 attempts]
+    PlanReview -->|Reject| Discard[Discard plan]
+    Maps --> SiteReview{Human selects approved websites}
+
+    SiteReview -->|Market research| Fetch[Fetch public website content concurrently]
+    Fetch --> Parallel["LangChain parallel researchers"]
+    Parallel --> Signals[Market signals]
+    Parallel --> Competition[Competitive landscape]
+    Parallel --> Opportunities[Growth opportunities]
+    Signals --> Synthesis[Structured summary synthesis]
+    Competition --> Synthesis
+    Opportunities --> Synthesis
+    Synthesis --> Report[Market summary with sources]
+    Fetch -. Source failures .-> ResearchFallback[Partial or evidence-based fallback]
+    Synthesis -. Model failure .-> ResearchFallback
+    ResearchFallback --> Report
+
+    SiteReview -->|Email discovery| Email[Public email crawler<br/>per-site errors retained]
+    Email --> ContactReview{Human reviews contacts}
+    ContactReview -->|Optional| CSV[Download contacts CSV<br/>no outreach sent]
+
+    Planner -. traces and events .-> Observability[MLflow traces + JSONL logs]
+    Maps -. traces and events .-> Observability
+    Fetch -. traces and events .-> Observability
+    Email -. traces and events .-> Observability
+
+    Push[GitHub push or pull request] --> Actions[GitHub Actions]
+    Actions --> Tests[Unit tests + compile<br/>Python 3.11 and 3.12]
+    Tests --> Image[Build Docker image<br/>image is not published]
+    Image --> Runtime[Gunicorn container + Chromium<br/>connects to host Ollama]
+```
+
 ## Setup on Windows
 
 Activate the virtual environment and install dependencies:

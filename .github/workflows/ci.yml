@@ -47,4 +47,4 @@ jobs:
         with:
           context: .
           push: false
-          tags: leadgen-assistant:ci
+          tags: leadgen-ai-assistant:ci

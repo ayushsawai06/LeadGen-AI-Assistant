@@ -170,7 +170,7 @@ same-site redirect checks and per-page size limits.
 Build and run the container with Docker:
 
 ```powershell
-docker build -t leadgen-assistant .
+docker build -t leadgen-ai-assistant .
 docker volume create leadgen-data
 docker run --rm -p 5000:5000 `
   --env-file .env `
@@ -179,7 +179,7 @@ docker run --rm -p 5000:5000 `
   -e MLFLOW_DB_PATH=/app/data/mlflow.db `
   -e LEADGEN_EVENT_LOG_PATH=/app/data/agent_flow.jsonl `
   -v leadgen-data:/app/data `
-  leadgen-assistant
+  leadgen-ai-assistant
 ```
 
 Open <http://127.0.0.1:5000>. The image includes Chromium for Google Maps

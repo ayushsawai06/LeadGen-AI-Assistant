@@ -113,7 +113,9 @@ python cli_agent.py "10 software companies in Pune" --provider openrouter
 
 Omit the request to enter it interactively. `--model`, `--ollama-url`, and
 `--headless` are also supported. The CLI asks before searching, inspecting
-selected sites, drafting, and sending to each recipient.
+selected sites, drafting, and sending to each recipient. Provide the outreach
+goal and relevant details; the model writes the subject and body for review
+without asking you to compose them.
 
 ## Retries and fallback behavior
 

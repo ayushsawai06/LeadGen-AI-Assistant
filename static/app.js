@@ -566,7 +566,7 @@ function renderEmailReview(container, results, flowId, provider) {
   const privacyNote = document.createElement("p");
   privacyNote.className = "action-note";
   privacyNote.textContent =
-    "Approved public-page text and your brief are sent to the selected model provider. Drafts are not sent automatically.";
+    "Describe only your goal and relevant details; the selected model writes the subject and body. Approved public-page text and your brief are sent to that provider. Drafts are not sent automatically.";
   outreachForm.append(briefLabel, draftButton, privacyNote);
 
   const actions = addActionRow(card);

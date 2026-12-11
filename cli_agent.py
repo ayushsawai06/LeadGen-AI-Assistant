@@ -33,20 +33,6 @@ def _selected_websites(websites: list[str]) -> list[str]:
     return [websites[index - 1] for index in indexes]
 
 
-def _edit_draft(subject: str, body: str) -> tuple[str, str]:
-    if not _approved("Edit this draft before review"):
-        return subject, body
-    edited_subject = input(f"Subject [{subject}]: ").strip() or subject
-    print("Enter the edited body. Finish by entering a single dot on its own line.")
-    lines = []
-    while True:
-        line = input()
-        if line == ".":
-            break
-        lines.append(line)
-    return edited_subject, "\n".join(lines) if lines else body
-
-
 def run_pipeline(
     user_request: str,
     provider: str,
@@ -137,7 +123,7 @@ def run_pipeline(
         print(f"\nDraft for {contact['recipient']} ({contact['website']})")
         if draft["warning"]:
             print(draft["warning"])
-        subject, body = _edit_draft(draft["subject"], draft["body"])
+        subject, body = draft["subject"], draft["body"]
         print(f"\nSubject: {subject}\n\n{body}")
         if not can_send or not _approved(f"Approve this draft for {contact['recipient']}"):
             continue

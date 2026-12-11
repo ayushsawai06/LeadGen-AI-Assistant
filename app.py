@@ -1,4 +1,5 @@
 import json
+import os
 from urllib.error import URLError
 from urllib.request import urlopen
 from uuid import uuid4
@@ -7,6 +8,7 @@ from flask import Flask, jsonify, render_template, request
 
 from model import DEFAULT_OLLAMA_URL, DEFAULT_MODEL, registered_agents, run_agent
 from observability import track_task, tracking_health
+from research_agent import MAX_RESEARCH_WEBSITES
 
 
 app = Flask(__name__)
@@ -156,5 +158,56 @@ def find_emails():
     return jsonify(flow_id=flow_id, results=result["results"])
 
 
+@app.post("/api/market-summary")
+def market_summary():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(error="Send a JSON object with approved websites."), 400
+    websites = payload.get("websites")
+    flow_id = payload.get("flow_id")
+    if (
+        not isinstance(websites, list)
+        or not websites
+        or len(websites) > MAX_RESEARCH_WEBSITES
+        or any(
+            not isinstance(website, str) or not website.strip()
+            for website in websites
+        )
+    ):
+        return jsonify(
+            error=f"Provide between 1 and {MAX_RESEARCH_WEBSITES} approved website URLs."
+        ), 400
+    if not isinstance(flow_id, str) or not flow_id:
+        return jsonify(
+            error="The approved website selection is missing its flow ID."
+        ), 400
+
+    try:
+        with track_task(
+            "market_research",
+            flow_id,
+            website_count=len(websites),
+        ) as observation:
+            result = run_agent("market_research", websites=websites)
+            observation.metric("website_count", len(result["sources"]))
+            observation.metric(
+                "fallback_used",
+                int(result["fallback_used"]),
+            )
+            observation.output(
+                status=result["status"],
+                source_count=len(result["sources"]),
+                warning_count=len(result["warnings"]),
+            )
+    except RuntimeError as error:
+        return jsonify(error=str(error), retryable=True), 502
+
+    return jsonify(flow_id=flow_id, **result)
+
+
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=False)
+    app.run(
+        host=os.environ.get("HOST", "127.0.0.1"),
+        port=int(os.environ.get("PORT", "5000")),
+        debug=False,
+    )

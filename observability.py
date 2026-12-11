@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import threading
 import time
 from datetime import datetime, timezone
@@ -16,9 +17,16 @@ from mlflow.tracking import MlflowClient
 ROOT = Path(__file__).resolve().parent
 EXPERIMENT_NAME = "lead-generation-assistant"
 TRACKING_PATH = ROOT / "mlruns"
-DATABASE_PATH = ROOT / "mlflow.db"
+DATABASE_PATH = Path(
+    os.environ.get("MLFLOW_DB_PATH", str(ROOT / "mlflow.db"))
+).resolve()
 TRACKING_URI = f"sqlite:///{DATABASE_PATH.as_posix()}"
-EVENT_LOG_PATH = ROOT / "logs" / "agent_flow.jsonl"
+EVENT_LOG_PATH = Path(
+    os.environ.get(
+        "LEADGEN_EVENT_LOG_PATH",
+        str(ROOT / "logs" / "agent_flow.jsonl"),
+    )
+).resolve()
 mlflow.set_tracking_uri(TRACKING_URI)
 
 _client: MlflowClient | None = None

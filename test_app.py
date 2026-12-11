@@ -119,6 +119,40 @@ class LeadAssistantRouteTests(unittest.TestCase):
             websites=["https://example.com"],
         )
 
+    def test_market_summary_uses_only_submitted_approved_sites(self):
+        result = {
+            "market_overview": "Two reviewed firms focus on software services.",
+            "key_findings": ["Both sites describe software services."],
+            "competitive_landscape": ["The firms serve overlapping markets."],
+            "opportunities": ["Compare their service specializations."],
+            "limitations": [],
+            "status": "complete",
+            "fallback_used": False,
+            "warnings": [],
+            "sources": [{"website": "https://example.com", "title": "Example"}],
+        }
+        websites = ["https://example.com"]
+        with patch.object(lead_app, "run_agent", return_value=result) as run_agent:
+            response = self.client.post(
+                "/api/market-summary",
+                json={"flow_id": "test-flow", "websites": websites},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["key_findings"], result["key_findings"])
+        run_agent.assert_called_once_with("market_research", websites=websites)
+
+    def test_market_summary_rejects_more_than_ten_websites(self):
+        response = self.client.post(
+            "/api/market-summary",
+            json={
+                "flow_id": "test-flow",
+                "websites": [f"https://company{number}.example" for number in range(11)],
+            },
+        )
+
+        self.assertEqual(response.status_code, 400)
+
     def test_health_reports_agents_and_tracking(self):
         with patch.object(lead_app, "ollama_health", return_value="available"):
             response = self.client.get("/api/health")
@@ -174,8 +208,124 @@ class AgentAndEmailTests(unittest.TestCase):
     def test_custom_agents_are_registered_in_model_base(self):
         self.assertEqual(
             registered_agents(),
-            ["email_extractor", "query_planner", "website_search"],
+            [
+                "email_extractor",
+                "market_research",
+                "query_planner",
+                "website_search",
+            ],
         )
+
+    @patch(
+        "research_agent._run_langchain_workflow",
+        side_effect=RuntimeError("Ollama unavailable"),
+    )
+    @patch(
+        "research_agent.fetch_website_sources",
+        return_value=[
+            {
+                "website": "https://example.com",
+                "title": "Example Software",
+                "description": "Cloud software for small businesses.",
+                "content": "Example public website content.",
+                "error": None,
+            }
+        ],
+    )
+    def test_market_research_falls_back_to_retrieved_evidence(
+        self,
+        fetch_sources,
+        run_workflow,
+    ):
+        from research_agent import research_market_summary
+
+        result = research_market_summary(["https://example.com"])
+
+        self.assertEqual(result["status"], "fallback")
+        self.assertTrue(result["fallback_used"])
+        self.assertIn("Cloud software", result["key_findings"][0])
+        self.assertIn("Ollama unavailable", result["warnings"][0])
+        fetch_sources.assert_called_once()
+        run_workflow.assert_called_once()
+
+    def test_website_fetch_failures_do_not_discard_successful_sources(self):
+        from research_agent import fetch_website_sources
+
+        def fetch_source(website):
+            if website == "https://failed.example":
+                raise RuntimeError("connection timed out")
+            return {
+                "website": website,
+                "title": "Working site",
+                "description": "",
+                "content": "Public site content.",
+                "error": None,
+            }
+
+        with patch("research_agent._fetch_website_source", side_effect=fetch_source):
+            sources = fetch_website_sources(
+                ["https://working.example", "https://failed.example"]
+            )
+
+        self.assertEqual(len(sources), 2)
+        self.assertIsNone(sources[0]["error"])
+        self.assertIn("connection timed out", sources[1]["error"])
+
+    def test_langchain_research_roles_synthesize_structured_summary(self):
+        from langchain_core.runnables import RunnableLambda
+        from research_agent import (
+            MarketSummary,
+            ResearchFindings,
+            _run_langchain_workflow,
+        )
+
+        class FakeChatModel:
+            def __init__(self):
+                self.schemas = []
+                self.research_calls = []
+
+            def with_structured_output(self, schema, method):
+                self.schemas.append(schema)
+                if schema is ResearchFindings:
+                    return RunnableLambda(self.run_research)
+                return RunnableLambda(
+                    lambda _inputs: MarketSummary(
+                        market_overview="A structured market summary.",
+                        key_findings=["Evidence-based research finding."],
+                        competitive_landscape=["The supplied sites overlap."],
+                        opportunities=["Compare product specializations."],
+                    )
+                )
+
+            def run_research(self, _inputs):
+                self.research_calls.append(True)
+                return ResearchFindings(
+                    findings=["Evidence-based research finding."]
+                )
+
+        fake_model = FakeChatModel()
+        with patch("research_agent.ChatOllama", return_value=fake_model):
+            summary, failures = _run_langchain_workflow(
+                [
+                    {
+                        "website": "https://example.com",
+                        "title": "Example",
+                        "description": "Example software",
+                        "content": "Public content for analysis.",
+                    }
+                ],
+                model="qwen2.5:3b",
+                ollama_url="http://localhost:11434",
+            )
+
+        self.assertEqual(summary["market_overview"], "A structured market summary.")
+        self.assertEqual(
+            summary["competitive_landscape"],
+            ["The supplied sites overlap."],
+        )
+        self.assertEqual(fake_model.schemas.count(ResearchFindings), 3)
+        self.assertEqual(len(fake_model.research_calls), 3)
+        self.assertEqual(failures, [])
 
     def test_google_maps_parser_stops_after_requested_website_count(self):
         parser_module = load_website_parser()

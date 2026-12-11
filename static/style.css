@@ -521,6 +521,12 @@ button { cursor: pointer; }
 .email-address:hover { text-decoration: underline; }
 .empty-email { color: #929cad; }
 .error-text { color: #a7524c; }
+.market-overview { margin: 15px 0; color: var(--ink); font-size: 13px; line-height: 1.65; }
+.market-section { margin-top: 16px; }
+.market-section h3 { margin: 0 0 7px; color: var(--ink); font-size: 12px; }
+.market-section ul { display: grid; gap: 7px; margin: 0; padding-left: 20px; }
+.market-section li { color: #49566b; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.market-section a { color: var(--teal-dark); overflow-wrap: anywhere; }
 
 .activity {
   display: flex;

@@ -1,4 +1,5 @@
 import argparse
+import os
 import sys
 import time
 from urllib.parse import quote_plus
@@ -13,6 +14,9 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 def build_driver(headless: bool) -> webdriver.Chrome:
     options = Options()
+    chrome_binary = os.environ.get("CHROME_BIN")
+    if chrome_binary:
+        options.binary_location = chrome_binary
     if headless:
         options.add_argument("--headless=new")
     options.add_argument("--start-maximized")

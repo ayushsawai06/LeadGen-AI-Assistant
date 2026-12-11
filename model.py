@@ -1,6 +1,7 @@
 import argparse
 import importlib.util
 import json
+import os
 import re
 import sys
 import time
@@ -13,8 +14,8 @@ from urllib.request import Request, urlopen
 from selenium.common.exceptions import WebDriverException
 
 
-DEFAULT_MODEL = "qwen2.5:3b"
-DEFAULT_OLLAMA_URL = "http://localhost:11434"
+DEFAULT_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
+DEFAULT_OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 PARSER_FILENAME = "Website Parser Agent.py"
 MAX_RESULT_LIMIT = 50
 DEFAULT_RESULT_LIMIT = 10
@@ -225,6 +226,13 @@ def email_extractor_agent(websites: list[str]) -> dict[str, Any]:
     from email_parser_agent import extract_emails_from_websites
 
     return {"results": extract_emails_from_websites(websites)}
+
+
+@register_agent("market_research")
+def market_research_agent(websites: list[str]) -> dict[str, Any]:
+    from research_agent import research_market_summary
+
+    return research_market_summary(websites)
 
 
 def main() -> int:

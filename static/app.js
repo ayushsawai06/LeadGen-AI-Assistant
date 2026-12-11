@@ -280,8 +280,144 @@ function renderWebsiteReview(container, websites, flowId) {
       websites.map((website) => [website]),
     );
   });
-  actions.append(approveButton, downloadButton);
+  const researchButton = makeButton(
+    "Generate market summary",
+    "quiet-button",
+    async () => {
+      const selected = [...list.querySelectorAll("input:checked")]
+        .map((checkbox) => checkbox.value);
+      if (!selected.length) {
+        addMessage("assistant", "Select at least one approved website for market research.");
+        return;
+      }
+      await runMarketResearch(selected, flowId, researchButton);
+    },
+  );
+  actions.append(approveButton, researchButton, downloadButton);
   card.append(heading, list, actions);
+  container.append(card);
+}
+
+async function runMarketResearch(websites, flowId, button) {
+  button.disabled = true;
+  setBusy(true);
+  setActivity(`Researching ${websites.length} approved website(s) in parallel…`, true);
+  try {
+    const result = await postJson("/api/market-summary", { flow_id: flowId, websites });
+    const response = addMessage(
+      "assistant",
+      result.fallback_used
+        ? "Market research used its fallback because the model or source content was unavailable. Review the limitations below."
+        : result.status === "partial"
+          ? "Market research completed with some source or researcher warnings."
+          : "Market research summary is ready. Review the findings and cited websites.",
+    );
+    renderMarketSummary(response.querySelector(".message-content"), result);
+  } catch (error) {
+    const response = addMessage("assistant", error.message);
+    if (error.retryable) {
+      const actions = addActionRow(response.querySelector(".message-content"));
+      actions.append(
+        makeButton("Retry market research", "primary-button", () => {
+          runMarketResearch(websites, flowId, button);
+        }),
+      );
+    }
+  } finally {
+    button.disabled = false;
+    setBusy(false);
+    setActivity("", false);
+  }
+}
+
+function renderMarketSummary(container, result) {
+  const card = document.createElement("section");
+  card.className = "review-card market-summary";
+  const heading = document.createElement("div");
+  heading.className = "review-heading";
+  heading.textContent = "Structured market summary";
+  const status = document.createElement("span");
+  status.className = "result-count";
+  status.textContent = result.status;
+  heading.append(status);
+  card.append(heading);
+
+  const overview = document.createElement("p");
+  overview.className = "market-overview";
+  overview.textContent = result.market_overview;
+  card.append(overview);
+
+  const sections = [
+    ["Key findings", result.key_findings],
+    ["Competitive landscape", result.competitive_landscape],
+    ["Opportunities", result.opportunities],
+  ];
+  sections.forEach(([title, entries]) => {
+    if (!entries.length) return;
+    const section = document.createElement("section");
+    section.className = "market-section";
+    const label = document.createElement("h3");
+    label.textContent = title;
+    const list = document.createElement("ul");
+    entries.forEach((entry) => {
+      const item = document.createElement("li");
+      item.textContent = entry;
+      list.append(item);
+    });
+    section.append(label, list);
+    card.append(section);
+  });
+
+  if (result.warnings.length || result.limitations?.length) {
+    const warning = document.createElement("p");
+    warning.className = "fallback-note";
+    warning.textContent = [...new Set([
+      ...(result.limitations || []),
+      ...result.warnings,
+    ])].join(" ");
+    card.append(warning);
+  }
+
+  const sources = document.createElement("section");
+  sources.className = "market-section";
+  const sourceHeading = document.createElement("h3");
+  sourceHeading.textContent = "Sources";
+  const sourceList = document.createElement("ul");
+  result.sources.forEach((source) => {
+    const item = document.createElement("li");
+    const link = document.createElement("a");
+    link.textContent = source.title || source.website;
+    let safeSourceUrl = "";
+    try {
+      const sourceUrl = new URL(source.website);
+      if (
+        ["http:", "https:"].includes(sourceUrl.protocol)
+        && !sourceUrl.username
+        && !sourceUrl.password
+      ) {
+        safeSourceUrl = sourceUrl.href;
+      }
+    } catch {
+      safeSourceUrl = "";
+    }
+    if (safeSourceUrl) {
+      link.href = safeSourceUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      item.append(link);
+    } else {
+      item.append(document.createTextNode(link.textContent));
+    }
+    if (source.error) {
+      const error = document.createElement("span");
+      error.className = "error-text";
+      error.textContent = ` — ${source.error}`;
+      item.append(error);
+    }
+    sourceList.append(item);
+  });
+  sources.append(sourceHeading, sourceList);
+  card.append(sources);
   container.append(card);
 }
 

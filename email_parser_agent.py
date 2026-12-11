@@ -4,6 +4,7 @@ import re
 import socket
 import ssl
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections import deque
 from urllib.parse import quote, urldefrag, urljoin, urlparse
 
@@ -23,6 +24,8 @@ REQUEST_TIMEOUT_SECONDS = 12
 MAX_REDIRECTS = 5
 MAX_REQUEST_RETRIES = 2
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+MAX_EMAIL_EXTRACTION_WORKERS = 5
+MAX_COMPANY_CONTEXT_CHARACTERS = 2000
 _URL_COMPONENT_SAFE = "/?%:@!$&'()*+,;=-._~"
 _IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -209,12 +212,17 @@ def _fetch_html(url: str, allowed_host: str) -> tuple[str, str]:
     raise ValueError("Website exceeded the redirect limit.")
 
 
-def _extract_page_data(html: str, page_url: str, allowed_host: str) -> tuple[set[str], list[str]]:
+def _extract_page_details(
+    html: str,
+    page_url: str,
+    allowed_host: str,
+) -> tuple[set[str], list[str], str]:
     soup = BeautifulSoup(html, "html.parser")
     for element in soup(["script", "style", "noscript"]):
         element.decompose()
 
-    emails = {email.lower() for email in EMAIL_PATTERN.findall(soup.get_text(" ", strip=True))}
+    page_text = soup.get_text(" ", strip=True)
+    emails = {email.lower() for email in EMAIL_PATTERN.findall(page_text)}
     page_links = []
     for anchor in soup.find_all("a", href=True):
         href = anchor["href"].strip()
@@ -234,6 +242,15 @@ def _extract_page_data(html: str, page_url: str, allowed_host: str) -> tuple[set
         ):
             page_links.append(absolute_url)
 
+    return emails, page_links, page_text
+
+
+def _extract_page_data(
+    html: str,
+    page_url: str,
+    allowed_host: str,
+) -> tuple[set[str], list[str]]:
+    emails, page_links, _ = _extract_page_details(html, page_url, allowed_host)
     return emails, page_links
 
 
@@ -245,6 +262,7 @@ def extract_emails_from_website(
         "website": website,
         "emails": [],
         "pages_visited": 0,
+        "company_context": "",
         "error": None,
     }
     try:
@@ -259,6 +277,8 @@ def extract_emails_from_website(
     pending = deque([start_url])
     visited = set()
     emails = set()
+    context_parts = []
+    context_characters = 0
 
     while pending and len(visited) < max_pages:
         page_url = pending.popleft()
@@ -271,12 +291,17 @@ def extract_emails_from_website(
 
         try:
             final_url, html = _fetch_html(page_url, allowed_host)
-            page_emails, page_links = _extract_page_data(
+            page_emails, page_links, page_text = _extract_page_details(
                 html,
                 final_url,
                 allowed_host,
             )
             emails.update(page_emails)
+            remaining_context = MAX_COMPANY_CONTEXT_CHARACTERS - context_characters
+            if remaining_context > 0 and page_text:
+                context = page_text[:remaining_context]
+                context_parts.append(context)
+                context_characters += len(context)
             pending.extend(
                 link for link in page_links if link not in visited and link not in pending
             )
@@ -286,8 +311,32 @@ def extract_emails_from_website(
 
     result["emails"] = sorted(emails)
     result["pages_visited"] = len(visited)
+    result["company_context"] = " ".join(context_parts)
     return result
 
 
 def extract_emails_from_websites(websites: list[str]) -> list[dict]:
-    return [extract_emails_from_website(website) for website in websites]
+    if not websites:
+        return []
+
+    results: list[dict | None] = [None] * len(websites)
+    with ThreadPoolExecutor(
+        max_workers=min(MAX_EMAIL_EXTRACTION_WORKERS, len(websites))
+    ) as executor:
+        pending = {
+            executor.submit(extract_emails_from_website, website): index
+            for index, website in enumerate(websites)
+        }
+        for future in as_completed(pending):
+            index = pending[future]
+            try:
+                results[index] = future.result()
+            except Exception as error:
+                results[index] = {
+                    "website": websites[index],
+                    "emails": [],
+                    "pages_visited": 0,
+                    "company_context": "",
+                    "error": str(error),
+                }
+    return [result for result in results if result is not None]

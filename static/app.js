@@ -9,8 +9,24 @@ const healthStatus = document.querySelector("#health-status");
 const stepPlan = document.querySelector("#step-plan");
 const stepWebsites = document.querySelector("#step-websites");
 const stepEmails = document.querySelector("#step-emails");
+const stepOutreach = document.querySelector("#step-outreach");
+const stepSend = document.querySelector("#step-send");
+const providerSelect = document.querySelector("#provider-select");
+const providerSummary = document.querySelector("#provider-summary");
+const providerStatus = document.querySelector("#provider-status");
 
 let busy = false;
+let emailDelivery = { enabled: false, configured: false };
+let providerConfigurations = {};
+
+function updateProviderSummary() {
+  const provider = providerSelect.value;
+  const configured = providerConfigurations[provider];
+  const status = configured ? "configured" : "credentials missing";
+  providerSummary.textContent = `${provider} · ${status}`;
+  providerStatus.textContent = configured ? "✓" : "!";
+  providerStatus.setAttribute("aria-label", `Provider ${status}`);
+}
 
 function setBusy(value) {
   busy = value;
@@ -23,7 +39,7 @@ function setActivity(message, visible) {
 }
 
 function setWorkflow(activeStep, completedSteps = []) {
-  const steps = [stepPlan, stepWebsites, stepEmails];
+  const steps = [stepPlan, stepWebsites, stepEmails, stepOutreach, stepSend];
   steps.forEach((step, index) => {
     step.classList.toggle("current", index + 1 === activeStep);
     step.classList.toggle("done", completedSteps.includes(index + 1));
@@ -65,10 +81,10 @@ function makeButton(label, className, onClick) {
   return button;
 }
 
-async function postJson(path, payload) {
+async function postJson(path, payload, extraHeaders = {}) {
   const response = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...extraHeaders },
     body: JSON.stringify(payload),
   });
   let data;
@@ -124,7 +140,7 @@ function showPlan(container, plan) {
     const warning = document.createElement("div");
     warning.className = "fallback-note";
     warning.textContent =
-      "The local model did not respond after retries. This query is based on your original request; please review it carefully.";
+      "The selected model did not respond after retries. This query is based on your original request; please review it carefully.";
     card.append(warning);
   }
 
@@ -145,6 +161,7 @@ function showPlan(container, plan) {
       flowId: plan.flow_id,
       mapsQuery: plan.maps_query,
       resultLimit: limit,
+      provider: plan.provider,
       card,
       approveButton,
     });
@@ -176,6 +193,7 @@ async function runApprovedSearch(plan) {
         assistant.querySelector(".message-content"),
         data.websites,
         plan.flowId,
+        plan.provider,
       );
       setWorkflow(2, [1]);
     }
@@ -203,7 +221,7 @@ async function runApprovedSearch(plan) {
   }
 }
 
-function renderWebsiteReview(container, websites, flowId) {
+function renderWebsiteReview(container, websites, flowId, provider) {
   const card = document.createElement("section");
   card.className = "review-card";
   const heading = document.createElement("div");
@@ -252,7 +270,12 @@ function renderWebsiteReview(container, websites, flowId) {
         "assistant",
         "Email discovery is complete. Review the publicly listed addresses before any outreach.",
       );
-      renderEmailReview(emailMessage.querySelector(".message-content"), data.results);
+      renderEmailReview(
+        emailMessage.querySelector(".message-content"),
+        data.results,
+        flowId,
+        provider,
+      );
       setWorkflow(3, [1, 2]);
     } catch (error) {
       const failure = addMessage("assistant", `${error.message} No email was sent.`);
@@ -290,7 +313,7 @@ function renderWebsiteReview(container, websites, flowId) {
         addMessage("assistant", "Select at least one approved website for market research.");
         return;
       }
-      await runMarketResearch(selected, flowId, researchButton);
+      await runMarketResearch(selected, flowId, provider, researchButton);
     },
   );
   actions.append(approveButton, researchButton, downloadButton);
@@ -298,12 +321,16 @@ function renderWebsiteReview(container, websites, flowId) {
   container.append(card);
 }
 
-async function runMarketResearch(websites, flowId, button) {
+async function runMarketResearch(websites, flowId, provider, button) {
   button.disabled = true;
   setBusy(true);
   setActivity(`Researching ${websites.length} approved website(s) in parallel…`, true);
   try {
-    const result = await postJson("/api/market-summary", { flow_id: flowId, websites });
+    const result = await postJson("/api/market-summary", {
+      flow_id: flowId,
+      websites,
+      provider,
+    });
     const response = addMessage(
       "assistant",
       result.fallback_used
@@ -319,7 +346,7 @@ async function runMarketResearch(websites, flowId, button) {
       const actions = addActionRow(response.querySelector(".message-content"));
       actions.append(
         makeButton("Retry market research", "primary-button", () => {
-          runMarketResearch(websites, flowId, button);
+          runMarketResearch(websites, flowId, provider, button);
         }),
       );
     }
@@ -421,7 +448,7 @@ function renderMarketSummary(container, result) {
   container.append(card);
 }
 
-function renderEmailReview(container, results) {
+function renderEmailReview(container, results, flowId, provider) {
   const card = document.createElement("section");
   card.className = "review-card";
   const heading = document.createElement("div");
@@ -435,11 +462,12 @@ function renderEmailReview(container, results) {
 
   const list = document.createElement("div");
   list.className = "email-list";
+  const contacts = [];
   results.forEach((result) => {
     const host = new URL(result.website).hostname.replace(/^www\./, "");
     if (!result.emails.length) {
       const row = document.createElement("div");
-      row.className = "email-row";
+      row.className = "email-row no-email";
       const site = document.createElement("span");
       site.className = "email-site";
       site.textContent = host;
@@ -460,10 +488,86 @@ function renderEmailReview(container, results) {
       address.className = "email-address";
       address.href = `mailto:${email}`;
       address.textContent = email;
-      row.append(site, address);
+      const select = document.createElement("input");
+      select.type = "checkbox";
+      select.setAttribute("aria-label", `Select ${email} for an email draft`);
+      row.append(select, site, address);
       list.append(row);
+      contacts.push({
+        checkbox: select,
+        recipient: email,
+        website: result.website,
+        companyContext: result.company_context || "",
+      });
     });
   });
+
+  const outreachForm = document.createElement("div");
+  outreachForm.className = "outreach-form";
+  const briefLabel = document.createElement("label");
+  briefLabel.className = "outreach-label";
+  briefLabel.textContent = "What would you like to offer or discuss?";
+  const brief = document.createElement("textarea");
+  brief.maxLength = 1000;
+  brief.rows = 3;
+  brief.placeholder = "Describe your product, service, and reason for contacting these companies.";
+  brief.required = true;
+  briefLabel.append(brief);
+  const draftButton = makeButton("Draft emails for selected contacts", "primary-button", async () => {
+    const selected = contacts.filter((contact) => contact.checkbox.checked);
+    if (!selected.length) {
+      addMessage("assistant", "Select at least one publicly listed contact before drafting.");
+      return;
+    }
+    if (selected.length > 10) {
+      addMessage("assistant", "Select no more than 10 contacts per drafting batch.");
+      return;
+    }
+    if (!brief.value.trim()) {
+      brief.setCustomValidity("Describe the purpose of your outreach.");
+      brief.reportValidity();
+      return;
+    }
+    brief.setCustomValidity("");
+    draftButton.disabled = true;
+    setWorkflow(4, [1, 2, 3]);
+    setBusy(true);
+    setActivity(`Drafting ${selected.length} email(s) for your review…`, true);
+    const outcomes = await Promise.allSettled(selected.map((contact) =>
+      postJson("/api/email-draft", {
+        flow_id: flowId,
+        website: contact.website,
+        recipient: contact.recipient,
+        company_context: contact.companyContext,
+        outreach_brief: brief.value.trim(),
+        provider,
+      }),
+    ));
+    const draftMessage = addMessage(
+      "assistant",
+      "Review and edit each draft. Nothing is sent until you approve that recipient and confirm the send.",
+    );
+    const draftContainer = draftMessage.querySelector(".message-content");
+    outcomes.forEach((outcome, index) => {
+      if (outcome.status === "fulfilled") {
+        renderEmailDraft(draftContainer, outcomes[index].value, emailDelivery);
+      } else {
+        const error = document.createElement("p");
+        error.className = "fallback-note";
+        error.textContent = `${selected[index].recipient}: ${outcome.reason.message}`;
+        draftContainer.append(error);
+      }
+    });
+    setWorkflow(4, [1, 2, 3]);
+    draftButton.disabled = false;
+    setBusy(false);
+    setActivity("", false);
+  });
+  const privacyNote = document.createElement("p");
+  privacyNote.className = "action-note";
+  privacyNote.textContent =
+    "Approved public-page text and your brief are sent to the selected model provider. Drafts are not sent automatically.";
+  outreachForm.append(briefLabel, draftButton, privacyNote);
 
   const actions = addActionRow(card);
   const markReviewed = makeButton("Mark contacts reviewed", "primary-button", (event) => {
@@ -478,12 +582,102 @@ function renderEmailReview(container, results) {
       () => downloadEmailCsv(results),
     ),
     markReviewed,
-    Object.assign(document.createElement("span"), {
-      className: "action-note",
-      textContent: "No outreach is sent by this app.",
-    }),
   );
-  card.append(heading, list, actions);
+  card.append(heading, list, outreachForm, actions);
+  container.append(card);
+}
+
+function renderEmailDraft(container, draft, delivery) {
+  const card = document.createElement("section");
+  card.className = "review-card email-draft";
+  const heading = document.createElement("div");
+  heading.className = "review-heading";
+  heading.textContent = `Draft for ${draft.recipient}`;
+  const subject = document.createElement("input");
+  subject.className = "draft-subject";
+  subject.maxLength = 200;
+  subject.value = draft.subject;
+  subject.setAttribute("aria-label", `Email subject for ${draft.recipient}`);
+  const body = document.createElement("textarea");
+  body.className = "draft-body";
+  body.maxLength = 10000;
+  body.rows = 8;
+  body.value = draft.body;
+  body.setAttribute("aria-label", `Email body for ${draft.recipient}`);
+  card.append(heading, subject, body);
+
+  if (draft.warning) {
+    const warning = document.createElement("p");
+    warning.className = "fallback-note";
+    warning.textContent = `Fallback draft: ${draft.warning}`;
+    card.append(warning);
+  }
+
+  const actions = addActionRow(card);
+  if (!delivery.enabled || !delivery.configured) {
+    const note = document.createElement("span");
+    note.className = "action-note";
+    note.textContent = "SMTP is not enabled and configured; drafts can be reviewed but not sent.";
+    actions.append(note);
+  } else {
+    const approvalLabel = document.createElement("label");
+    approvalLabel.className = "send-approval";
+    const approval = document.createElement("input");
+    approval.type = "checkbox";
+    approvalLabel.append(
+      approval,
+      document.createTextNode(` I approve sending this edited email to ${draft.recipient}.`),
+    );
+    const token = document.createElement("input");
+    token.type = "password";
+    token.autocomplete = "off";
+    token.placeholder = "Email approval token";
+    token.setAttribute("aria-label", `Email approval token for ${draft.recipient}`);
+    const sendButton = makeButton("Confirm & send this email", "primary-button", async () => {
+      if (!approval.checked) {
+        approval.setCustomValidity("Approve this recipient before sending.");
+        approval.reportValidity();
+        return;
+      }
+      approval.setCustomValidity("");
+      if (!token.value) {
+        token.setCustomValidity("Enter the email approval token.");
+        token.reportValidity();
+        return;
+      }
+      token.setCustomValidity("");
+      if (!window.confirm(`Send this email to ${draft.recipient}?`)) return;
+      sendButton.disabled = true;
+      setWorkflow(5, [1, 2, 3, 4]);
+      setBusy(true);
+      setActivity(`Sending one approved email to ${draft.recipient}…`, true);
+      try {
+        await postJson(
+          "/api/send-email",
+          {
+            flow_id: draft.flow_id,
+            recipient: draft.recipient,
+            subject: subject.value,
+            body: body.value,
+            approved: true,
+          },
+          { "X-Email-Approval-Token": token.value },
+        );
+        token.value = "";
+        token.disabled = true;
+        approval.disabled = true;
+        sendButton.textContent = "Email sent";
+        approvalLabel.append(document.createTextNode(" Sent."));
+      } catch (error) {
+        sendButton.disabled = false;
+        addMessage("assistant", error.message);
+      } finally {
+        setBusy(false);
+        setActivity("", false);
+      }
+    });
+    actions.append(approvalLabel, token, sendButton);
+  }
   container.append(card);
 }
 
@@ -532,7 +726,10 @@ async function submitRequest(message) {
   setActivity("Preparing your search plan…", true);
 
   try {
-    const plan = await postJson("/api/plan", { message });
+    const plan = await postJson("/api/plan", {
+      message,
+      provider: providerSelect.value,
+    });
     pending.remove();
     const assistant = addMessage(
       "assistant",
@@ -582,15 +779,38 @@ async function refreshHealth() {
     const response = await fetch("/api/health");
     const health = await response.json();
     const trackingAvailable = health.tracking.status === "available";
-    const allAvailable = trackingAvailable && health.ollama === "available";
+    const allAvailable = trackingAvailable && health.provider_status === "available";
     healthStatus.textContent = allAvailable
       ? "All systems online"
-      : `Fallback mode · Ollama ${health.ollama}`;
+      : `Fallback mode · ${health.model_provider} ${health.provider_status}`;
     document.querySelector(".health-pill").classList.toggle("degraded", !allAvailable);
+    emailDelivery = health.email_delivery;
+    providerSelect.replaceChildren();
+    providerConfigurations = Object.fromEntries(
+      health.providers.map((provider) => [provider.id, provider.configured]),
+    );
+    health.providers.forEach((provider) => {
+      const option = document.createElement("option");
+      option.value = provider.id;
+      option.textContent = provider.configured
+        ? provider.id
+        : `${provider.id} · configure key`;
+      providerSelect.append(option);
+    });
+    providerSelect.value = health.model_provider;
+    if (health.provider_status !== "available") {
+      providerConfigurations[health.model_provider] = false;
+    }
+    updateProviderSummary();
+    providerStatus.setAttribute(
+      "aria-label",
+      `Provider ${health.provider_status}`,
+    );
   } catch {
     healthStatus.textContent = "Status unavailable";
     document.querySelector(".health-pill").classList.add("degraded");
   }
 }
 
+providerSelect.addEventListener("change", updateProviderSummary);
 refreshHealth();

@@ -1,6 +1,5 @@
 import json
 import logging
-import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 from urllib.parse import urlparse
@@ -9,17 +8,18 @@ import requests
 from bs4 import BeautifulSoup
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda, RunnableParallel
-from langchain_ollama import ChatOllama
 from pydantic import BaseModel, Field
 
 from email_parser_agent import (
     _fetch_html,
     _validate_public_url,
 )
+from llm_provider import (
+    DEFAULT_PROVIDER,
+    create_chat_model,
+)
 
 
-DEFAULT_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
-DEFAULT_OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 MAX_RESEARCH_WEBSITES = 10
 MAX_SOURCE_CHARACTERS = 6000
 MAX_RESEARCH_WORKERS = 5
@@ -126,8 +126,9 @@ def fetch_website_sources(websites: list[str]) -> list[dict[str, Any]]:
 
 def _run_langchain_workflow(
     sources: list[dict[str, Any]],
-    model: str,
-    ollama_url: str,
+    model: str | None,
+    ollama_url: str | None,
+    provider: str | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     source_material = [
         {
@@ -142,11 +143,11 @@ def _run_langchain_workflow(
     if not source_material:
         raise RuntimeError("No readable public website content was available.")
 
-    chat_model = ChatOllama(
+    chat_model = create_chat_model(
+        provider=provider,
         model=model,
-        base_url=ollama_url,
         temperature=0.1,
-        sync_client_kwargs={"timeout": 120},
+        ollama_url=ollama_url,
     )
     serialized_sources = json.dumps(source_material, ensure_ascii=True)
     researcher_chains = {}
@@ -247,8 +248,9 @@ def _fallback_summary(sources: list[dict[str, Any]], reason: str) -> dict[str, A
 
 def research_market_summary(
     websites: list[str],
-    model: str = DEFAULT_MODEL,
-    ollama_url: str = DEFAULT_OLLAMA_URL,
+    provider: str | None = None,
+    model: str | None = None,
+    ollama_url: str | None = None,
 ) -> dict[str, Any]:
     sources = fetch_website_sources(websites)
     readable_sources = [source for source in sources if source["content"]]
@@ -260,6 +262,7 @@ def research_market_summary(
                 readable_sources,
                 model,
                 ollama_url,
+                provider or DEFAULT_PROVIDER,
             )
         except Exception as error:
             _logger.warning(

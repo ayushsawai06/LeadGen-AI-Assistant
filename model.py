@@ -1,26 +1,38 @@
 import argparse
 import importlib.util
-import json
-import os
+import logging
 import re
 import sys
 import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
-from urllib.error import URLError
-from urllib.request import Request, urlopen
 
+from langchain_core.prompts import ChatPromptTemplate
+from pydantic import BaseModel
 from selenium.common.exceptions import WebDriverException
 
+from llm_provider import (
+    DEFAULT_OLLAMA_URL,
+    DEFAULT_PROVIDER,
+    SUPPORTED_PROVIDERS,
+    create_chat_model,
+    default_model,
+    normalize_provider,
+)
 
-DEFAULT_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
-DEFAULT_OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
+
+DEFAULT_MODEL = default_model()
 PARSER_FILENAME = "Website Parser Agent.py"
 MAX_RESULT_LIMIT = 50
 DEFAULT_RESULT_LIMIT = 10
 AgentHandler = Callable[..., Any]
 AGENT_REGISTRY: dict[str, AgentHandler] = {}
+_logger = logging.getLogger("leadgen.model")
+
+
+class SearchPlan(BaseModel):
+    maps_query: str
 
 
 def register_agent(name: str):
@@ -57,46 +69,49 @@ def extract_result_limit(user_request: str) -> int:
     return DEFAULT_RESULT_LIMIT
 
 
-def _request_ollama_json(
+def _request_model_json(
     user_request: str,
-    model: str,
-    ollama_url: str,
+    model: str | None,
+    ollama_url: str | None,
     prompt: str,
+    provider: str,
 ) -> dict[str, Any]:
-    payload = {
-        "model": model,
-        "stream": False,
-        "format": "json",
-        "messages": [
-            {"role": "system", "content": prompt},
-            {"role": "user", "content": user_request},
-        ],
-    }
-    request = Request(
-        f"{ollama_url.rstrip('/')}/api/chat",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-
     last_error = None
     for attempt in range(2):
         try:
-            with urlopen(request, timeout=300) as response:
-                result = json.loads(response.read().decode("utf-8"))
-            content = result["message"]["content"]
-            parsed_content = json.loads(content)
-            if not isinstance(parsed_content, dict):
-                raise ValueError("Ollama response must be a JSON object.")
-            return parsed_content
-        except (URLError, TimeoutError, json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
+            chat_model = create_chat_model(
+                provider=provider,
+                model=model,
+                temperature=0,
+                ollama_url=ollama_url,
+            )
+            structured_model = chat_model.with_structured_output(
+                SearchPlan,
+                method="json_schema",
+            )
+            prompt_chain = ChatPromptTemplate.from_messages(
+                [
+                    ("system", prompt),
+                    ("human", "{user_request}"),
+                ]
+            )
+            result = (prompt_chain | structured_model).invoke(
+                {"user_request": user_request}
+            )
+            return result.model_dump()
+        except Exception as error:
             last_error = error
+            _logger.warning(
+                "%s query planning attempt %s failed: %s",
+                provider,
+                attempt + 1,
+                error,
+            )
             if attempt == 0:
                 time.sleep(1)
 
     raise RuntimeError(
-        "Ollama did not return a valid response after two attempts. "
-        f"Ensure '{model}' is available and Ollama has enough resources."
+        f"Provider '{provider}' did not return a valid plan after two attempts."
     ) from last_error
 
 
@@ -128,9 +143,11 @@ def _fallback_maps_query(user_request: str) -> str:
 
 def create_search_plan(
     user_request: str,
-    model: str = DEFAULT_MODEL,
-    ollama_url: str = DEFAULT_OLLAMA_URL,
+    model: str | None = None,
+    ollama_url: str | None = None,
+    provider: str | None = None,
 ) -> dict[str, Any]:
+    selected_provider = normalize_provider(provider)
     result_limit = extract_result_limit(user_request)
     prompt = (
         "Turn the user's request into a concise Google Maps business search phrase. "
@@ -141,18 +158,25 @@ def create_search_plan(
         "in Pune' becomes 'software companies in Pune'."
     )
     try:
-        response = _request_ollama_json(user_request, model, ollama_url, prompt)
+        response = _request_model_json(
+            user_request,
+            model,
+            ollama_url,
+            prompt,
+            selected_provider,
+        )
         maps_query = response.get("maps_query")
         if not isinstance(maps_query, str):
-            raise RuntimeError("Ollama did not return a maps_query.")
+            raise RuntimeError(f"Provider '{selected_provider}' did not return a maps_query.")
         maps_query = _clean_maps_query(maps_query, user_request)
         if not maps_query:
-            raise RuntimeError("Ollama returned an empty maps_query.")
+            raise RuntimeError(f"Provider '{selected_provider}' returned an empty maps_query.")
         return {
             "maps_query": maps_query,
             "result_limit": result_limit,
             "fallback_used": False,
             "fallback_reason": None,
+            "provider": selected_provider,
         }
     except RuntimeError as error:
         return {
@@ -160,11 +184,22 @@ def create_search_plan(
             "result_limit": result_limit,
             "fallback_used": True,
             "fallback_reason": str(error),
+            "provider": selected_provider,
         }
 
 
-def create_maps_query(user_request: str, model: str, ollama_url: str) -> str:
-    return create_search_plan(user_request, model, ollama_url)["maps_query"]
+def create_maps_query(
+    user_request: str,
+    model: str | None = None,
+    ollama_url: str | None = None,
+    provider: str | None = None,
+) -> str:
+    return create_search_plan(
+        user_request,
+        model=model,
+        ollama_url=ollama_url,
+        provider=provider,
+    )["maps_query"]
 
 
 @lru_cache(maxsize=1)
@@ -186,8 +221,11 @@ def load_website_parser():
 
 
 @register_agent("query_planner")
-def query_planner_agent(user_request: str) -> dict[str, Any]:
-    return create_search_plan(user_request)
+def query_planner_agent(
+    user_request: str,
+    provider: str | None = None,
+) -> dict[str, Any]:
+    return create_search_plan(user_request, provider=provider)
 
 
 @register_agent("website_search")
@@ -228,27 +266,80 @@ def email_extractor_agent(websites: list[str]) -> dict[str, Any]:
     return {"results": extract_emails_from_websites(websites)}
 
 
+@register_agent("email_writer")
+def email_writer_agent(
+    website: str,
+    recipient: str,
+    company_context: str,
+    outreach_brief: str,
+    provider: str | None = None,
+    model: str | None = None,
+) -> dict[str, Any]:
+    from email_workflow import write_email_draft
+
+    return write_email_draft(
+        website=website,
+        recipient=recipient,
+        company_context=company_context,
+        outreach_brief=outreach_brief,
+        provider=provider,
+        model=model,
+    )
+
+
+@register_agent("email_sender")
+def email_sender_agent(
+    recipient: str,
+    subject: str,
+    body: str,
+    approved: bool,
+    approval_token: str,
+) -> dict[str, bool]:
+    from email_workflow import send_approved_email
+
+    return send_approved_email(
+        recipient=recipient,
+        subject=subject,
+        body=body,
+        approved=approved,
+        approval_token=approval_token,
+    )
+
+
 @register_agent("market_research")
-def market_research_agent(websites: list[str]) -> dict[str, Any]:
+def market_research_agent(
+    websites: list[str],
+    provider: str | None = None,
+) -> dict[str, Any]:
     from research_agent import research_market_summary
 
-    return research_market_summary(websites)
+    return research_market_summary(websites, provider=provider)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Use a local Ollama model to search Google Maps for websites."
+        description="Use a configured model provider to search Google Maps for websites."
     )
     parser.add_argument(
         "request",
         nargs="?",
         help='What to search for, for example: "AI companies in Nagpur"',
     )
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="Ollama model name.")
+    parser.add_argument(
+        "--provider",
+        choices=SUPPORTED_PROVIDERS,
+        default=None,
+        help=f"Model provider (default: {DEFAULT_PROVIDER}).",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Override the model configured for the selected provider.",
+    )
     parser.add_argument(
         "--ollama-url",
-        default=DEFAULT_OLLAMA_URL,
-        help="Ollama server URL.",
+        default=None,
+        help=f"Ollama URL (default: {DEFAULT_OLLAMA_URL}).",
     )
     parser.add_argument(
         "--output",
@@ -269,11 +360,16 @@ def main() -> int:
         print("Please enter a search request.", file=sys.stderr)
         return 2
 
-    plan = create_search_plan(user_request, args.model, args.ollama_url)
+    plan = create_search_plan(
+        user_request,
+        model=args.model,
+        ollama_url=args.ollama_url,
+        provider=args.provider,
+    )
     maps_query = plan["maps_query"]
     if plan["fallback_used"]:
         print(
-            f"Ollama unavailable; using the original request as a fallback: "
+            f"Model provider unavailable; using the original request as a fallback: "
             f"{plan['fallback_reason']}",
             file=sys.stderr,
         )

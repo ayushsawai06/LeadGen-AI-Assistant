@@ -210,7 +210,7 @@ button { cursor: pointer; }
 .breadcrumb strong { color: #3b465b; font-weight: 600; }
 .crumb-separator { color: #c4cad4; }
 .topbar-right { display: flex; align-items: center; gap: 10px; }
-.health-pill, .model-pill {
+.health-pill, .provider-control {
   display: flex;
   min-height: 27px;
   align-items: center;
@@ -225,7 +225,17 @@ button { cursor: pointer; }
 
 .health-dot { width: 6px; height: 6px; flex-basis: 6px; }
 .health-pill.degraded .health-dot { background: #e2a04b; box-shadow: 0 0 0 3px #e2a04b20; }
-.model-pill { color: #5b6680; font-size: 8px; font-weight: 700; letter-spacing: .45px; }
+.provider-control { gap: 5px; }
+.provider-control select {
+  max-width: 150px;
+  border: 0;
+  background: transparent;
+  color: #45516a;
+  font: inherit;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+.provider-control select:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 
 .conversation {
   display: flex;
@@ -509,7 +519,8 @@ button { cursor: pointer; }
 .email-list { margin-top: 3px; }
 .email-row {
   display: grid;
-  grid-template-columns: minmax(120px, .7fr) minmax(0, 1.3fr);
+  grid-template-columns: 18px minmax(120px, .7fr) minmax(0, 1.3fr);
+  align-items: center;
   gap: 8px;
   padding: 7px 1px;
   border-bottom: 1px solid #eff1f4;
@@ -519,6 +530,23 @@ button { cursor: pointer; }
 .email-site { color: #7a879b; overflow-wrap: anywhere; }
 .email-address { color: #217f6d; overflow-wrap: anywhere; text-decoration: none; }
 .email-address:hover { text-decoration: underline; }
+.email-row.no-email { grid-template-columns: minmax(120px, .7fr) minmax(0, 1.3fr); }
+.outreach-form { display: grid; gap: 9px; margin-top: 14px; }
+.outreach-label { display: grid; gap: 6px; color: #58657b; font-size: 11px; font-weight: 600; }
+.outreach-label textarea, .draft-subject, .draft-body, .send-approval + input {
+  width: 100%;
+  border: 1px solid #dfe5ec;
+  border-radius: 7px;
+  background: #fff;
+  color: #27344a;
+  font: inherit;
+}
+.outreach-label textarea, .draft-body { padding: 9px; resize: vertical; }
+.draft-subject { margin: 3px 0 8px; padding: 8px; font-size: 12px; }
+.draft-body { min-height: 150px; font-size: 12px; line-height: 1.55; }
+.email-draft { border-left: 3px solid var(--teal); }
+.send-approval { display: flex; align-items: center; gap: 6px; color: #58657b; font-size: 10px; }
+.send-approval + input { max-width: 280px; padding: 8px; font-size: 11px; }
 .empty-email { color: #929cad; }
 .error-text { color: #a7524c; }
 .market-overview { margin: 15px 0; color: var(--ink); font-size: 13px; line-height: 1.65; }
@@ -656,12 +684,14 @@ button { cursor: pointer; }
 
 @media (max-width: 560px) {
   .topbar-right { gap: 5px; }
-  .model-pill { display: none; }
+  .provider-control { gap: 3px; padding: 0 5px; }
+  .provider-control select { max-width: 105px; }
   .breadcrumb { font-size: 9px; }
   .welcome { margin-top: auto; padding-top: 28px; }
   .prompt-examples { flex-direction: column; align-items: center; }
   .example-card { width: min(100%, 290px); }
   .website-list { grid-template-columns: 1fr; }
   .composer-footer { font-size: 8px; }
-  .email-row { grid-template-columns: 1fr; gap: 3px; }
+  .email-row { grid-template-columns: 18px 1fr; gap: 3px 8px; }
+  .email-row .email-address { grid-column: 2; }
 }

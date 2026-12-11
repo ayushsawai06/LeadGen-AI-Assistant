@@ -4,6 +4,8 @@ __pycache__/
 website_list.txt
 lead_contacts.csv
 .env
+.env.*
+!.env.example
 .pytest_cache/
 mlruns/
 logs/

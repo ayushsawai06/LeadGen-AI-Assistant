@@ -37,13 +37,21 @@
               <span class="step-number">03</span>
               <span><strong>Contacts</strong><small>Review before outreach</small></span>
             </li>
+            <li class="workflow-step" id="step-outreach">
+              <span class="step-number">04</span>
+              <span><strong>Drafts</strong><small>Approve each message</small></span>
+            </li>
+            <li class="workflow-step" id="step-send">
+              <span class="step-number">05</span>
+              <span><strong>Send</strong><small>Confirm each recipient</small></span>
+            </li>
           </ol>
         </section>
 
         <div class="sidebar-bottom">
           <span class="local-indicator"></span>
-          <span><strong>Local AI</strong><small>Ollama / qwen2.5:3b</small></span>
-          <span class="local-check" aria-label="Local model">&#10003;</span>
+          <span><strong>Model provider</strong><small id="provider-summary">Loading configuration</small></span>
+          <span class="local-check" id="provider-status" aria-label="Provider status">&#10003;</span>
         </div>
       </aside>
 
@@ -52,7 +60,10 @@
           <div class="breadcrumb"><span>Lead workspace</span><span class="crumb-separator">/</span><strong>New search</strong></div>
           <div class="topbar-right">
             <span class="health-pill"><span class="health-dot"></span><span id="health-status">Checking services</span></span>
-            <span class="model-pill">QWEN 2.5 3B</span>
+            <label class="provider-control">
+              <span>Model</span>
+              <select id="provider-select" aria-label="Model provider"></select>
+            </label>
           </div>
         </header>
 
@@ -98,7 +109,7 @@
 
         <footer class="privacy-footer">
           <span class="privacy-icon">&#9670;</span>
-          You approve the search and website selection. Email discovery is public-page only; no messages are sent.
+          You approve each search, website, and email. Public website text is sent to the selected model provider to draft outreach. SMTP sending is disabled until configured.
         </footer>
       </main>
     </div>

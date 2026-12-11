@@ -6,6 +6,13 @@ from uuid import uuid4
 
 from flask import Flask, jsonify, render_template, request
 
+from email_workflow import smtp_is_configured, smtp_sending_enabled
+from llm_provider import (
+    DEFAULT_PROVIDER,
+    normalize_provider,
+    provider_is_configured,
+    provider_statuses,
+)
 from model import DEFAULT_OLLAMA_URL, DEFAULT_MODEL, registered_agents, run_agent
 from observability import track_task, tracking_health
 from research_agent import MAX_RESEARCH_WEBSITES
@@ -35,12 +42,32 @@ def home():
 
 @app.get("/api/health")
 def health():
-    ollama_status = ollama_health()
+    ollama_status = "not_selected"
+    if DEFAULT_PROVIDER == "ollama":
+        ollama_status = ollama_health()
+        provider_status = ollama_status
+    else:
+        provider_status = (
+            "available" if provider_is_configured(DEFAULT_PROVIDER) else "credentials_missing"
+        )
+    tracking_status = tracking_health()
     return jsonify(
-        status="ok" if ollama_status == "available" else "degraded",
+        status=(
+            "ok"
+            if provider_status == "available"
+            and tracking_status["status"] == "available"
+            else "degraded"
+        ),
         ollama=ollama_status,
+        model_provider=DEFAULT_PROVIDER,
+        provider_status=provider_status,
+        providers=provider_statuses(),
+        email_delivery={
+            "enabled": smtp_sending_enabled(),
+            "configured": smtp_is_configured(),
+        },
         agents=registered_agents(),
-        tracking=tracking_health(),
+        tracking=tracking_status,
     )
 
 
@@ -59,6 +86,10 @@ def plan_search():
         return jsonify(error="Enter what kind of companies you want to find."), 400
     if len(user_request) > 500:
         return jsonify(error="Search requests must be 500 characters or fewer."), 400
+    try:
+        provider = normalize_provider(payload.get("provider"))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
 
     try:
         flow_id = uuid4().hex
@@ -66,14 +97,20 @@ def plan_search():
             "query_plan",
             flow_id,
             user_request=user_request.strip(),
+            provider=provider,
         ) as observation:
-            plan = run_agent("query_planner", user_request=user_request.strip())
+            plan = run_agent(
+                "query_planner",
+                user_request=user_request.strip(),
+                provider=provider,
+            )
             observation.metric("result_limit", plan["result_limit"])
             observation.metric("fallback_used", int(plan["fallback_used"]))
             observation.output(
                 maps_query=plan["maps_query"],
                 result_limit=plan["result_limit"],
                 fallback_used=plan["fallback_used"],
+                provider=provider,
             )
     except RuntimeError as error:
         return jsonify(error=str(error)), 503
@@ -181,14 +218,23 @@ def market_summary():
         return jsonify(
             error="The approved website selection is missing its flow ID."
         ), 400
+    try:
+        provider = normalize_provider(payload.get("provider"))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
 
     try:
         with track_task(
             "market_research",
             flow_id,
             website_count=len(websites),
+            provider=provider,
         ) as observation:
-            result = run_agent("market_research", websites=websites)
+            result = run_agent(
+                "market_research",
+                websites=websites,
+                provider=provider,
+            )
             observation.metric("website_count", len(result["sources"]))
             observation.metric(
                 "fallback_used",
@@ -201,6 +247,109 @@ def market_summary():
             )
     except RuntimeError as error:
         return jsonify(error=str(error), retryable=True), 502
+
+    return jsonify(flow_id=flow_id, **result)
+
+
+@app.post("/api/email-draft")
+def email_draft():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(error="Send a JSON object with approved contact details."), 400
+    flow_id = payload.get("flow_id")
+    website = payload.get("website")
+    recipient = payload.get("recipient")
+    company_context = payload.get("company_context", "")
+    outreach_brief = payload.get("outreach_brief")
+    if (
+        not isinstance(flow_id, str)
+        or not flow_id
+        or not isinstance(website, str)
+        or not isinstance(recipient, str)
+        or not isinstance(company_context, str)
+        or len(company_context) > 2000
+        or not isinstance(outreach_brief, str)
+        or not outreach_brief.strip()
+    ):
+        return jsonify(error="Provide an approved website, contact, and outreach brief."), 400
+    try:
+        provider = normalize_provider(payload.get("provider"))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+
+    try:
+        with track_task(
+            "email_writer",
+            flow_id,
+            website=website,
+            provider=provider,
+        ) as observation:
+            result = run_agent(
+                "email_writer",
+                website=website,
+                recipient=recipient,
+                company_context=company_context,
+                outreach_brief=outreach_brief,
+                provider=provider,
+            )
+            observation.metric("fallback_used", int(result["fallback_used"]))
+            observation.output(
+                provider=provider,
+                fallback_used=result["fallback_used"],
+            )
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    except RuntimeError as error:
+        return jsonify(error=str(error), retryable=True), 502
+
+    return jsonify(flow_id=flow_id, recipient=recipient, website=website, **result)
+
+
+@app.post("/api/send-email")
+def send_email():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(error="Send a JSON object with one approved email."), 400
+    flow_id = payload.get("flow_id")
+    recipient = payload.get("recipient")
+    subject = payload.get("subject")
+    body = payload.get("body")
+    if not isinstance(flow_id, str) or not flow_id:
+        return jsonify(error="The email is missing its flow ID."), 400
+    if (
+        not isinstance(recipient, str)
+        or not isinstance(subject, str)
+        or not isinstance(body, str)
+    ):
+        return jsonify(error="Provide one recipient, subject, and email body."), 400
+    if payload.get("approved") is not True:
+        return jsonify(error="Explicit per-recipient approval is required."), 400
+    approval_token = request.headers.get("X-Email-Approval-Token", "")
+    if not approval_token:
+        return jsonify(error="Enter the configured email approval token to send."), 403
+
+    try:
+        with track_task(
+            "email_send",
+            flow_id,
+            recipient_count=1,
+        ) as observation:
+            result = run_agent(
+                "email_sender",
+                recipient=recipient,
+                subject=subject,
+                body=body,
+                approved=True,
+                approval_token=approval_token,
+            )
+            observation.metric("email_sent", int(result["sent"]))
+            observation.output(sent=result["sent"])
+    except PermissionError as error:
+        return jsonify(error=str(error)), 403
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    except RuntimeError as error:
+        return jsonify(error=str(error), retryable=False), 502
 
     return jsonify(flow_id=flow_id, **result)
 

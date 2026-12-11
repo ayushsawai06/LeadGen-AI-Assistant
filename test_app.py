@@ -1,4 +1,5 @@
 import ipaddress
+import os
 import socket
 import unittest
 from unittest.mock import Mock, patch
@@ -10,6 +11,7 @@ from email_parser_agent import (
     _open_pinned_connection,
     _validate_public_url,
 )
+from email_workflow import send_approved_email, write_email_draft
 from model import (
     create_search_plan,
     extract_result_limit,
@@ -57,7 +59,22 @@ class LeadAssistantRouteTests(unittest.TestCase):
         run_agent.assert_called_once_with(
             "query_planner",
             user_request="Give me 10 software company websites in Pune",
+            provider=lead_app.DEFAULT_PROVIDER,
         )
+
+    def test_search_plan_rejects_unknown_provider(self):
+        response = self.client.post(
+            "/api/plan",
+            json={"message": "software companies in Pune", "provider": "unknown"},
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_search_plan_rejects_non_string_provider(self):
+        response = self.client.post(
+            "/api/plan",
+            json={"message": "software companies in Pune", "provider": []},
+        )
+        self.assertEqual(response.status_code, 400)
 
     def test_search_rejects_empty_plan(self):
         response = self.client.post("/api/plan", json={"message": " "})
@@ -142,12 +159,20 @@ class LeadAssistantRouteTests(unittest.TestCase):
         with patch.object(lead_app, "run_agent", return_value=result) as run_agent:
             response = self.client.post(
                 "/api/market-summary",
-                json={"flow_id": "test-flow", "websites": websites},
+                json={
+                    "flow_id": "test-flow",
+                    "websites": websites,
+                    "provider": "openai",
+                },
             )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["key_findings"], result["key_findings"])
-        run_agent.assert_called_once_with("market_research", websites=websites)
+        run_agent.assert_called_once_with(
+            "market_research",
+            websites=websites,
+            provider="openai",
+        )
 
     def test_market_summary_rejects_more_than_ten_websites(self):
         response = self.client.post(
@@ -161,14 +186,140 @@ class LeadAssistantRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
 
     def test_health_reports_agents_and_tracking(self):
-        with patch.object(lead_app, "ollama_health", return_value="available"):
+        with patch.object(lead_app, "provider_is_configured", return_value=True):
             response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertIn("query_planner", response.json["agents"])
         self.assertEqual(response.json["tracking"]["status"], "available")
+        self.assertEqual(response.json["model_provider"], lead_app.DEFAULT_PROVIDER)
+
+    def test_email_draft_passes_approved_contact_and_provider_to_agent(self):
+        result = {
+            "subject": "A concise introduction",
+            "body": "Hello, I would like to discuss our service.",
+            "provider": "openai",
+            "fallback_used": False,
+            "warning": None,
+        }
+        with patch.object(lead_app, "run_agent", return_value=result) as run_agent:
+            response = self.client.post(
+                "/api/email-draft",
+                json={
+                    "flow_id": "test-flow",
+                    "website": "https://example.com",
+                    "recipient": "hello@example.com",
+                    "company_context": "Public company context",
+                    "outreach_brief": "Offer our software service.",
+                    "provider": "openai",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["recipient"], "hello@example.com")
+        run_agent.assert_called_once_with(
+            "email_writer",
+            website="https://example.com",
+            recipient="hello@example.com",
+            company_context="Public company context",
+            outreach_brief="Offer our software service.",
+            provider="openai",
+        )
+
+    def test_send_route_requires_explicit_approval(self):
+        response = self.client.post(
+            "/api/send-email",
+            json={
+                "flow_id": "test-flow",
+                "recipient": "hello@example.com",
+                "subject": "Introduction",
+                "body": "Hello.",
+                "approved": False,
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("approval", response.json["error"].lower())
+
+    def test_send_route_requires_approval_token(self):
+        response = self.client.post(
+            "/api/send-email",
+            json={
+                "flow_id": "test-flow",
+                "recipient": "hello@example.com",
+                "subject": "Introduction",
+                "body": "Hello.",
+                "approved": True,
+            },
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_send_route_sends_only_one_approved_recipient(self):
+        with patch.object(lead_app, "run_agent", return_value={"sent": True}) as run_agent:
+            response = self.client.post(
+                "/api/send-email",
+                json={
+                    "flow_id": "test-flow",
+                    "recipient": "hello@example.com",
+                    "subject": "Introduction",
+                    "body": "Hello.",
+                    "approved": True,
+                },
+                headers={"X-Email-Approval-Token": "a" * 24},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json["sent"])
+        run_agent.assert_called_once_with(
+            "email_sender",
+            recipient="hello@example.com",
+            subject="Introduction",
+            body="Hello.",
+            approved=True,
+            approval_token="a" * 24,
+        )
+
 
 
 class AgentAndEmailTests(unittest.TestCase):
+    @patch("email_workflow.time.sleep")
+    @patch(
+        "email_workflow.create_chat_model",
+        side_effect=RuntimeError("provider error that must not reach the user"),
+    )
+    def test_email_writer_returns_safe_fallback_after_provider_failure(
+        self,
+        create_model,
+        _sleep,
+    ):
+        draft = write_email_draft(
+            website="https://example.com",
+            recipient="hello@example.com",
+            company_context="Public company content.",
+            outreach_brief="Offer our software service.",
+            provider="openrouter",
+        )
+
+        self.assertTrue(draft["fallback_used"])
+        self.assertIn("Offer our software service.", draft["body"])
+        self.assertNotIn("provider error", draft["warning"])
+        self.assertEqual(create_model.call_count, 2)
+
+    def test_email_sender_rejects_invalid_approval_token_before_smtp(self):
+        with patch.dict(
+            os.environ,
+            {
+                "EMAIL_SEND_ENABLED": "true",
+                "EMAIL_SEND_TOKEN": "a" * 24,
+            },
+        ):
+            with self.assertRaises(PermissionError):
+                send_approved_email(
+                    recipient="hello@example.com",
+                    subject="Introduction",
+                    body="Hello.",
+                    approved=True,
+                    approval_token="incorrect",
+                )
+
     def test_requested_result_limit_defaults_and_caps(self):
         self.assertEqual(extract_result_limit("software companies in Pune"), 10)
         self.assertEqual(
@@ -178,7 +329,7 @@ class AgentAndEmailTests(unittest.TestCase):
         self.assertEqual(extract_result_limit("top 99 software companies"), 50)
 
     @patch(
-        "model._request_ollama_json",
+        "model._request_model_json",
         return_value={
             "maps_query": "show me software companies in Pune websites count:10 near me"
         },
@@ -191,14 +342,14 @@ class AgentAndEmailTests(unittest.TestCase):
         self.assertFalse(plan["fallback_used"])
         request_model.assert_called_once()
 
-    @patch("model._request_ollama_json", side_effect=RuntimeError("Ollama timeout"))
+    @patch("model._request_model_json", side_effect=RuntimeError("Provider timeout"))
     def test_search_plan_falls_back_to_original_request(self, request_model):
         plan = create_search_plan("Give me 10 software company websites in Pune")
 
         self.assertEqual(plan["maps_query"], "software company in Pune")
         self.assertEqual(plan["result_limit"], 10)
         self.assertTrue(plan["fallback_used"])
-        self.assertIn("Ollama timeout", plan["fallback_reason"])
+        self.assertIn("Provider timeout", plan["fallback_reason"])
 
     @patch("model.time.sleep")
     @patch("model.load_website_parser")
@@ -217,6 +368,8 @@ class AgentAndEmailTests(unittest.TestCase):
             registered_agents(),
             [
                 "email_extractor",
+                "email_sender",
+                "email_writer",
                 "market_research",
                 "query_planner",
                 "website_search",
@@ -311,7 +464,7 @@ class AgentAndEmailTests(unittest.TestCase):
                 )
 
         fake_model = FakeChatModel()
-        with patch("research_agent.ChatOllama", return_value=fake_model):
+        with patch("research_agent.create_chat_model", return_value=fake_model):
             summary, failures = _run_langchain_workflow(
                 [
                     {

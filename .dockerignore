@@ -11,3 +11,5 @@ mlflow.db-wal
 website_list.txt
 lead_contacts.csv
 .env
+.env.*
+!.env.example

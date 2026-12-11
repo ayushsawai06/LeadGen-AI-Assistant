@@ -13,7 +13,6 @@ from langchain_ollama import ChatOllama
 from pydantic import BaseModel, Field
 
 from email_parser_agent import (
-    USER_AGENT,
     _fetch_html,
     _validate_public_url,
 )
@@ -61,14 +60,12 @@ def _fetch_website_source(website: str) -> dict[str, Any]:
         "content": "",
         "error": None,
     }
-    session = requests.Session()
-    session.headers.update({"User-Agent": USER_AGENT})
     try:
         start_url = website.strip()
         if not urlparse(start_url).scheme:
             start_url = f"https://{start_url}"
         allowed_host = _validate_public_url(start_url)
-        final_url, html = _fetch_html(session, start_url, allowed_host)
+        final_url, html = _fetch_html(start_url, allowed_host)
         soup = BeautifulSoup(html, "html.parser")
         for element in soup(["script", "style", "noscript", "svg"]):
             element.decompose()
@@ -90,8 +87,6 @@ def _fetch_website_source(website: str) -> dict[str, Any]:
             result["error"] = "The page did not contain readable text."
     except (requests.RequestException, ValueError, OSError) as error:
         result["error"] = str(error)
-    finally:
-        session.close()
     return result
 
 

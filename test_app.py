@@ -1,8 +1,15 @@
+import ipaddress
+import socket
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import app as lead_app
-from email_parser_agent import _extract_page_data, _validate_public_url
+from email_parser_agent import (
+    _extract_page_data,
+    _fetch_html,
+    _open_pinned_connection,
+    _validate_public_url,
+)
 from model import (
     create_search_plan,
     extract_result_limit,
@@ -388,6 +395,72 @@ class AgentAndEmailTests(unittest.TestCase):
     def test_rejects_private_network_urls(self):
         with self.assertRaises(ValueError):
             _validate_public_url("http://127.0.0.1")
+
+    @patch("email_parser_agent.socket.getaddrinfo")
+    @patch("email_parser_agent._open_pinned_connection")
+    def test_dns_rebinding_private_answer_is_blocked_before_connect(
+        self,
+        open_connection,
+        getaddrinfo,
+    ):
+        public_answer = (
+            socket.AF_INET,
+            socket.SOCK_STREAM,
+            socket.IPPROTO_TCP,
+            "",
+            ("93.184.216.34", 0),
+        )
+        private_answer = (
+            socket.AF_INET,
+            socket.SOCK_STREAM,
+            socket.IPPROTO_TCP,
+            "",
+            ("10.0.0.5", 0),
+        )
+        getaddrinfo.side_effect = [[public_answer], [private_answer]]
+        url = "https://example.com/"
+        allowed_host = _validate_public_url(url)
+
+        with self.assertRaisesRegex(ValueError, "Private or local"):
+            _fetch_html(url, allowed_host)
+
+        open_connection.assert_not_called()
+
+    @patch("email_parser_agent.http.client.HTTPConnection.getresponse")
+    @patch("email_parser_agent.http.client.HTTPConnection.request")
+    @patch("email_parser_agent.ssl.create_default_context")
+    @patch("email_parser_agent.socket.create_connection")
+    def test_https_transport_pins_ip_and_preserves_tls_hostname(
+        self,
+        create_connection,
+        create_context,
+        send_request,
+        get_response,
+    ):
+        raw_socket = Mock()
+        tls_socket = Mock()
+        response = Mock()
+        create_connection.return_value = raw_socket
+        create_context.return_value.wrap_socket.return_value = tls_socket
+        get_response.return_value = response
+
+        connection, actual_response = _open_pinned_connection(
+            "https://example.com/contact",
+            "example.com",
+            ipaddress.ip_address("93.184.216.34"),
+        )
+
+        create_connection.assert_called_once_with(
+            ("93.184.216.34", 443),
+            timeout=12,
+        )
+        create_context.return_value.wrap_socket.assert_called_once_with(
+            raw_socket,
+            server_hostname="example.com",
+        )
+        send_request.assert_called_once()
+        self.assertIs(actual_response, response)
+        connection.close()
 
     def test_observability_records_successful_agent_stages(self):
         with track_task("unit_test_trace", "test-flow", user_request="sample query") as tracker:
